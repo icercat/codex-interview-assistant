@@ -10,6 +10,12 @@ public sealed class AppSettings
     public string AnswerLanguage { get; set; } = "繁體中文";
     public bool Concise { get; set; } = true;
     public string CodexPath { get; set; } = "";
+    public string CodexModel { get; set; } = "";
+    public SpeechProvider SpeechProvider { get; set; } = SpeechProvider.Groq;
+    public SpeechProvider? SpeechFallback { get; set; }
+    public string LocalSpeechModel { get; set; } = "base";
+    public int LocalModelIdleMinutes { get; set; } = 5;
+    public int LocalSpeechThreads { get; set; } = Math.Clamp(Environment.ProcessorCount / 4, 1, 64);
     public string ApiBaseUrl { get; set; } = "https://api.groq.com/openai/v1";
     public string SpeechModel { get; set; } = "whisper-large-v3-turbo";
     public string SpeechLanguage { get; set; } = "";

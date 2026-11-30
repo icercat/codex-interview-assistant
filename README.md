@@ -2,12 +2,12 @@
 
 <img src="assets/brand/logo-256.png" width="96" alt="Codex 面試助手標誌" />
 
-Windows 桌面面試助手：Groq 將系統音訊轉成文字，Codex 根據履歷、職缺與問答脈絡提供回答建議。設定介面參考 TypeWhisper Windows 的深色側欄與分組設定列，以繁體中文呈現。
+Windows 桌面面試助手。系統音訊可由本機 Whisper 或 Groq 轉成文字，Codex 根據履歷、職缺與問答脈絡提供回答建議。設定介面參考 TypeWhisper Windows 的深色側欄與分組設定列，以繁體中文呈現。
 
 ## 第一版功能
 
 - 系統播放音訊／麥克風選擇、裝置清單與不傳送音訊的音量測試。
-- Groq `whisper-large-v3-turbo`／`whisper-large-v3` 分段轉錄，可修正逐字稿後提問。
+- 正式聽寫支援 Groq、CPU.Local 與 Vulkan.Local，可選後援、模型保留時間並修正逐字稿。
 - 串接本機已登入的 Codex CLI；支援履歷背景、追問、精簡／完整回答與手動圖片輸入。
 - 可縮放與置頂的面試浮窗、全域快捷鍵、複製回答。
 - Windows 擷取排除、整個程式視窗快速收起／恢復。
@@ -34,15 +34,15 @@ Windows 桌面面試助手：Groq 將系統音訊轉成文字，Codex 根據履�
 
 ## 開始使用
 
-1. 解壓縮 Windows x64 可攜版，執行 `CodexInterviewAssistant.exe`。完整可攜版內含 .NET 執行環境。
+1. 完整解壓縮 Windows x64 可攜版，執行外層的 `CodexInterviewAssistant.exe`。DLL 與 .NET 執行環境放在同層的 `app` 資料夾，請一起保留。
 2. 先安裝並登入 [Codex CLI](https://learn.chatgpt.com/docs/cli)。開發驗證版本為 **0.170.0**；執行 `codex login` 完成登入。
-3. 在「Codex」頁按「檢查 Codex」。若找不到 CLI，可填入 `codex.exe` 完整路徑。
-4. 在「聽寫」輸入自己的 [Groq API 金鑰](https://console.groq.com/keys)，按「儲存金鑰」，再按「測試連線」。測試會傳送一段已知的合成英文語音並顯示辨識文字與耗時。
+3. 在「Codex」查看實際執行位置，選擇模型或保留「CLI 預設」。若找不到 CLI，可以手動選擇 `codex.exe`。
+4. 在「聽寫」選擇提供商。本機提供商需要先下載或匯入模型，可沿用 Benchmark 的權重。若主要或後援選用 Groq，請儲存自己的 [Groq API 金鑰](https://console.groq.com/keys)。按「測試聽寫」會以內建合成英文語音測試目前配置。
 5. 在「面試背景」輸入公司、職位、履歷與職缺描述。
 6. 在「音訊」選擇系統播放音訊，以及與會議軟體喇叭相同的裝置；播放通話聲音並確認音量條有反應。
 7. 從首頁開啟面試助手，開始聆聽；輸入問題，或選取／修正逐字稿後按「提供建議」。`Ctrl + Enter` 也可送出。
 
-未設定 Groq 時仍可手動輸入問題與 Codex 對話。自動回答預設關閉，可按需要開啟。開始聆聽後變更模型、語言、金鑰或裝置，會在下一次聆聽時套用。
+本機模型可設定閒置 1、5、15 或 30 分鐘後釋放，亦可持續整場會議，直到停止聆聽。後援預設關閉；設定後，主要提供商發生錯誤會將同一片段交給後援，狀態列會顯示實際提供商。Groq 後援會上傳該片段。自動回答預設關閉。聆聽時變更提供商、模型、語言、金鑰或裝置，會在下次開始聆聽時套用。
 
 ## Meet 與 Teams，包括瀏覽器版
 

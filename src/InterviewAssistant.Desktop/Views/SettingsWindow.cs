@@ -112,14 +112,81 @@ public sealed class SettingsWindow : Window
     }
     private void BuildSpeech()
     {
-        page.Children.Add(UI.Group("模型", UI.Row("提供商", "音訊會傳送至選定服務，Codex 僅處理回答。", UI.Text("Groq · Web API")), UI.Row("模型", "Turbo 優先速度；Large V3 可用於比較辨識結果。", UI.Choice(new[] { ("Whisper Large V3 Turbo", "whisper-large-v3-turbo"), ("Whisper Large V3", "whisper-large-v3") }, c.Settings.SpeechModel, v => Change(() => c.Settings.SpeechModel = v), "語音模型")), UI.Row("口語語言", "中英混用可選自動辨識。", UI.Choice(new[] { ("自動辨識", ""), ("中文", "zh"), ("英文", "en"), ("日文", "ja") }, c.Settings.SpeechLanguage, v => Change(() => c.Settings.SpeechLanguage = v), "口語語言"))));
+        var settings = c.Settings;
+        var providers = Enum.GetValues<SpeechProvider>();
+        var fallbackOptions = new List<(string, SpeechProvider?)> { ("無後援", null) };
+        fallbackOptions.AddRange(providers.Where(p => p != settings.SpeechProvider).Select(p => (p.Label(), (SpeechProvider?)p)));
+        page.Children.Add(UI.Group("提供商",
+            UI.Row("主要提供商", "CPU.Local 在本機使用 CPU；Vulkan.Local 使用 GPU。變更於下次聆聽生效。",
+                UI.Choice(providers.Select(p => (p.Label(), p)), settings.SpeechProvider, p =>
+                {
+                    Change(() => { settings.SpeechProvider = p; if (settings.SpeechFallback == p) settings.SpeechFallback = null; });
+                    BuildPage("聽寫");
+                }, "主要提供商")),
+            UI.Row("失敗後援", "主要提供商失敗時改用後援處理該段音訊。選擇 Groq 會將該段上傳至設定的 API。",
+                UI.Choice(fallbackOptions, settings.SpeechFallback, v => { Change(() => settings.SpeechFallback = v); BuildPage("聽寫"); }, "失敗後援")),
+            UI.Row("口語語言", "中英混用可選自動辨識。", UI.Choice(new[] { ("自動辨識", ""), ("中文", "zh"), ("英文", "en"), ("日文", "ja") }, settings.SpeechLanguage, v => Change(() => settings.SpeechLanguage = v), "口語語言")),
+            UI.AsyncButton("測試聽寫（內建英文音訊）", c.TestSpeechAsync, c, true)));
+        if (settings.SpeechProvider != SpeechProvider.Groq || settings.SpeechFallback is SpeechProvider.CpuLocal or SpeechProvider.VulkanLocal)
+            BuildLocalSpeech();
+        if (settings.SpeechProvider == SpeechProvider.Groq || settings.SpeechFallback == SpeechProvider.Groq)
+            BuildCloudSpeech();
+        page.Children.Add(UI.Group("分段與觸發", UI.Row("最長語音片段", "遇到停頓會提前轉錄；越短的片段會增加請求頻率。", UI.Choice(new[] { ("4 秒", 4), ("8 秒", 8), ("12 秒", 12), ("16 秒", 16) }, settings.ChunkSeconds, v => Change(() => settings.ChunkSeconds = v), "最長語音片段")), UI.Row("自動回答", "開啟後，每段轉錄會送往 Codex；可在逐字稿修正後手動提問。", UI.Toggle(settings.AutoAnswer, v => Change(() => settings.AutoAnswer = v), "自動回答"))));
+    }
+
+    private void BuildLocalSpeech()
+    {
+        var settings = c.Settings;
+        var models = Benchmark.WhisperModels.All;
+        var state = UI.Text("", 13, true);
+        int refreshVersion = 0;
+        async Task RefreshModelAsync()
+        {
+            var id = settings.LocalSpeechModel;
+            var version = ++refreshVersion;
+            state.Text = "正在檢查模型…";
+            try
+            {
+                var description = await Task.Run(() => c.Benchmarks.ModelStatus(id));
+                if (version == refreshVersion) state.Text = description;
+            }
+            catch (Exception e) { if (version == refreshVersion) state.Text = e.Message; }
+        }
+        async Task PrepareAsync(string? path)
+        {
+            try { await c.Benchmarks.PrepareModelAsync(settings.LocalSpeechModel, path); }
+            finally { await RefreshModelAsync(); }
+        }
+        var threads = new[] { 1, 2, 4, 6, 8, 12, 16, 24, 32, 64, settings.LocalSpeechThreads }.Distinct().Order();
+        page.Children.Add(UI.Group("本機 Whisper",
+            UI.Row("本機模型", "CPU 與 Vulkan 共用權重，可使用在 Benchmark 準備好的模型。",
+                UI.Choice(models.Select(m => ($"{m.Name}（約 {m.ApproximateBytes / 1e6:0} MB）", m.Id)), settings.LocalSpeechModel,
+                    v => { Change(() => settings.LocalSpeechModel = v); _ = RefreshModelAsync(); }, "本機模型")),
+            UI.Row("模型狀態", "", state),
+            UI.Actions(UI.AsyncButton("下載模型", () => PrepareAsync(null), c), UI.AsyncButton("匯入 GGML", async () =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Whisper GGML 模型|*.bin" };
+                if (dialog.ShowDialog(this) == true) await PrepareAsync(dialog.FileName);
+            }, c), UI.Button("取消下載／匯入", () => { if (c.Benchmarks.Busy) c.Benchmarks.Cancel(); })),
+            UI.Row("模型保留時間", "從上一段轉錄完成開始計時；整場模式會在停止聆聽後釋放。",
+                UI.Choice(new[] { ("閒置 1 分鐘", 1), ("閒置 5 分鐘", 5), ("閒置 15 分鐘", 15), ("閒置 30 分鐘", 30), ("持續整場會議", 0) },
+                    settings.LocalModelIdleMinutes, v => Change(() => settings.LocalModelIdleMinutes = v), "模型保留時間")),
+            UI.Row("推論執行緒", "CPU 推論及 Vulkan 的 CPU 工作所使用的執行緒數量。",
+                UI.Choice(threads.Select(n => ($"{n} 個執行緒", n)), settings.LocalSpeechThreads,
+                    v => Change(() => settings.LocalSpeechThreads = v), "推論執行緒"))));
+        _ = RefreshModelAsync();
+    }
+
+    private void BuildCloudSpeech()
+    {
         var endpoint = UI.Input(c.Settings.ApiBaseUrl, _ => { }, "API 基底網址");
         var key = new PasswordBox(); System.Windows.Automation.AutomationProperties.SetName(key, "Groq API 金鑰"); key.ToolTip = "輸入金鑰後按儲存；現有金鑰不顯示於畫面。";
         var keyState = UI.Text(c.Secrets.Load(c.Settings.ApiBaseUrl).Length > 0 ? "已儲存金鑰" : "尚未設定金鑰", 13, true);
         endpoint.LostKeyboardFocus += (_, _) => { try { var url = EndpointPolicy.Normalize(endpoint.Text); Change(() => c.Settings.ApiBaseUrl = url); keyState.Text = c.Secrets.Load(url).Length > 0 ? "此端點已儲存金鑰" : "此端點尚未設定金鑰"; key.Clear(); c.SetStatus("端點已更新，金鑰依網址分開儲存。"); } catch (Exception e) { c.SetStatus(e.Message); endpoint.Text = c.Settings.ApiBaseUrl; } };
-        page.Children.Add(UI.Group("提供商設定", UI.Row("API 基底網址", "預設連接 Groq；可指定相容的 HTTPS 轉錄端點。", endpoint), UI.Row("API 金鑰", "僅保存在這台電腦，使用 Windows 帳號加密。", key), keyState,
-            UI.Actions(UI.Button("儲存金鑰", () => { try { var url = EndpointPolicy.Normalize(endpoint.Text); if (string.IsNullOrWhiteSpace(key.Password)) { c.SetStatus("請輸入要儲存的 Groq API 金鑰。"); return; } c.Settings.ApiBaseUrl = url; c.Secrets.Save(url, key.Password); key.Clear(); keyState.Text = "已儲存金鑰"; c.PreferencesUpdated(); c.SetStatus("Groq 金鑰已加密儲存。"); } catch (Exception e) { c.SetStatus(e.Message); } }, true), UI.AsyncButton("測試連線", c.TestSpeechAsync, c), UI.Button("移除金鑰", () => { c.Secrets.Remove(c.Settings.ApiBaseUrl); keyState.Text = "尚未設定金鑰"; c.SetStatus("已移除此端點的金鑰。"); }))));
-        page.Children.Add(UI.Group("分段與觸發", UI.Row("最長語音片段", "遇到停頓會提前轉錄；越短的片段會增加請求頻率。", UI.Choice(new[] { ("4 秒", 4), ("8 秒", 8), ("12 秒", 12), ("16 秒", 16) }, c.Settings.ChunkSeconds, v => Change(() => c.Settings.ChunkSeconds = v), "最長語音片段")), UI.Row("自動回答", "開啟後，每段轉錄會送往 Codex；可在逐字稿修正後手動提問。", UI.Toggle(c.Settings.AutoAnswer, v => Change(() => c.Settings.AutoAnswer = v), "自動回答"))));
+        page.Children.Add(UI.Group("Groq 設定",
+            UI.Row("Groq 模型", "", UI.Choice(new[] { ("Whisper Large V3 Turbo", "whisper-large-v3-turbo"), ("Whisper Large V3", "whisper-large-v3") }, c.Settings.SpeechModel, v => Change(() => c.Settings.SpeechModel = v), "Groq 模型")),
+            UI.Row("API 基底網址", "預設連接 Groq；可指定相容的 HTTPS 轉錄端點。", endpoint), UI.Row("API 金鑰", "僅保存在這台電腦，使用 Windows 帳號加密。", key), keyState,
+            UI.Actions(UI.Button("儲存金鑰", () => { try { var url = EndpointPolicy.Normalize(endpoint.Text); if (string.IsNullOrWhiteSpace(key.Password)) { c.SetStatus("請輸入要儲存的 Groq API 金鑰。"); return; } c.Settings.ApiBaseUrl = url; c.Secrets.Save(url, key.Password); key.Clear(); keyState.Text = "已儲存金鑰"; c.PreferencesUpdated(); c.SetStatus("Groq 金鑰已加密儲存。"); } catch (Exception e) { c.SetStatus(e.Message); } }, true), UI.Button("移除金鑰", () => { c.Secrets.Remove(c.Settings.ApiBaseUrl); keyState.Text = "尚未設定金鑰"; c.SetStatus("已移除此端點的金鑰。"); }))));
     }
     private void BuildAudio()
     {
@@ -135,7 +202,66 @@ public sealed class SettingsWindow : Window
     private void BuildCodex()
     {
         loginState = UI.Text(c.CodexStatus, 14, true);
-        page.Children.Add(UI.Group("Codex 後端", UI.Row("CLI 路徑", "留空會自動尋找本機 Codex。", UI.Input(c.Settings.CodexPath, v => Change(() => c.Settings.CodexPath = v), "Codex CLI 路徑")), UI.Row("登入狀態", "沿用 Codex 帳號；本程式不讀取登入憑證。", loginState), UI.AsyncButton("檢查 Codex", c.CheckCodexAsync, c)));
+        var resolved = UI.Input("", _ => { }, "實際 Codex 路徑");
+        resolved.IsReadOnly = true;
+        var modelOptions = new ContentControl();
+        var modelStatus = UI.Text("", 13, true);
+        IReadOnlyList<CodexModelChoice> catalog = [];
+        void ShowChoices()
+        {
+            var selected = c.Settings.CodexModel ?? "";
+            var options = new List<(string, string)> { ("CLI 預設", "") };
+            options.AddRange(catalog.Select(m => (m.Name, m.Id)));
+            if (selected.Length != 0 && !options.Any(m => m.Item2 == selected)) options.Add((selected, selected));
+            modelOptions.Content = UI.Choice(options, selected, id => Change(() => c.Settings.CodexModel = id), "Codex 模型");
+        }
+        var loadVersion = 0;
+        async Task LoadModelsAsync()
+        {
+            var version = ++loadVersion;
+            catalog = [];
+            ShowChoices();
+            try
+            {
+                var exe = CodexService.FindExecutable(c.Settings.CodexPath);
+                resolved.Text = exe;
+                resolved.ToolTip = exe;
+                modelStatus.Text = "正在讀取 CLI 模型清單…";
+                var available = await c.ListCodexModelsAsync(exe, default);
+                if (version != loadVersion) return;
+                catalog = available;
+                ShowChoices();
+                modelStatus.Text = available.Count > 0 ? "模型依登入帳號的存取權限而定。" : "CLI 未提供可選的模型。";
+            }
+            catch (Exception e)
+            {
+                if (version != loadVersion) return;
+                if (e is FileNotFoundException) resolved.Text = e.Message;
+                modelStatus.Text = e is OperationCanceledException ? "讀取模型清單逾時。" : e.Message;
+            }
+        }
+        var path = UI.Input(c.Settings.CodexPath, v =>
+        {
+            Change(() => c.Settings.CodexPath = v.Trim().Trim('"'));
+            ++loadVersion;
+            try { resolved.Text = CodexService.FindExecutable(c.Settings.CodexPath); }
+            catch (Exception e) { resolved.Text = e.Message; }
+            resolved.ToolTip = resolved.Text;
+            catalog = [];
+            ShowChoices();
+            modelStatus.Text = "按「重新整理模型」讀取此 CLI 的模型清單。";
+        }, "Codex CLI 路徑");
+        page.Children.Add(UI.Group("Codex 後端",
+            UI.Row("CLI 路徑", "留空會自動尋找本機 Codex。", path),
+            UI.Row("實際執行位置", "可選取並複製完整路徑。", resolved),
+            UI.Row("Codex 模型", "選定後會用於下一個問題。", modelOptions), modelStatus,
+            UI.Row("登入狀態", "沿用本機 Codex 帳號。", loginState),
+            UI.Actions(UI.Button("選擇 codex.exe", () =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Codex CLI|codex.exe|執行檔|*.exe" };
+                if (dialog.ShowDialog(this) == true) { path.Text = dialog.FileName; _ = LoadModelsAsync(); }
+            }), UI.AsyncButton("重新整理模型", LoadModelsAsync, c), UI.AsyncButton("檢查 Codex", c.CheckCodexAsync, c))));
+        _ = LoadModelsAsync();
         page.Children.Add(UI.Group("回答偏好", UI.Row("回答語言", "與語音辨識語言分開設定。", UI.Choice(new[] { ("繁體中文", "繁體中文"), ("English", "English") }, c.Settings.AnswerLanguage, v => Change(() => c.Settings.AnswerLanguage = v), "回答語言")), UI.Row("精簡回答", "先給重點與可口述的回答；關閉後提供完整說明。", UI.Toggle(c.Settings.Concise, v => Change(() => c.Settings.Concise = v), "精簡回答"))));
     }
     private void BuildProfile()
@@ -183,6 +309,6 @@ public sealed class SettingsWindow : Window
     {
         protectionState = UI.Text(c.ProtectionStatus, 13, true);
         page.Children.Add(UI.Group("共享畫面隱藏", UI.Row("排除助手視窗", "使用 Windows 擷取排除；請在實際通話的另一端確認。", UI.Toggle(c.Settings.ExcludeFromCapture, v => Change(() => c.Settings.ExcludeFromCapture = v), "排除助手視窗")), protectionState, UI.Text("此機制需 Windows 10 2004 或更新版本。不同會議軟體、擷取方式或外部拍攝的結果可能不同。", 13, true)));
-        page.Children.Add(UI.Group("資料與傳送", UI.Text($"音訊：聆聽時傳送至 {c.SpeechDestination}；音量測試模式不傳送。\n\nCodex：收到履歷背景、目前問題、最近問答與手動選擇的截圖。\n\n本機：儲存設定、加密的語音金鑰及面試紀錄；預設不保留音檔。", 14, true), UI.Row("本機資料位置", "可在檔案總管管理備份；金鑰只能由目前 Windows 帳號解密。", UI.Button("開啟資料夾", () => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { c.Store.Root }, UseShellExecute = false })))));
+        page.Children.Add(UI.Group("資料與傳送", UI.Text($"音訊：CPU.Local／Vulkan.Local 在本機處理。使用 Groq 轉錄（包含後援）時，會將該段音訊傳至 {c.SpeechDestination}。\n\nCodex：收到履歷背景、目前問題、最近問答與手動選擇的截圖。\n\n本機：儲存設定、加密的語音金鑰及面試紀錄；預設不保留音檔。", 14, true), UI.Row("本機資料位置", "可在檔案總管管理備份；金鑰只能由目前 Windows 帳號解密。", UI.Button("開啟資料夾", () => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { c.Store.Root }, UseShellExecute = false })))));
     }
 }

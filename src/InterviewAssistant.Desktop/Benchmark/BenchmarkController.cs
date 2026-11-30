@@ -31,6 +31,7 @@ public sealed class BenchmarkController(Controller owner) : IDisposable
     private static TaskCompletionSource CompletedIdle() { var value = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); value.SetResult(); return value; }
     public async Task CancelAndWaitAsync() { cancellation?.Cancel(); await idle.Task; }
     private string Root => Path.Combine(owner.Store.Root, "benchmark");
+    internal string ModelRoot => Root;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     public string ModelStatus(string id) => WhisperModels.Description(Root, id);
     public async Task InitializeAsync()
@@ -56,7 +57,7 @@ public sealed class BenchmarkController(Controller owner) : IDisposable
     private void Begin()
     {
         if (Busy) throw new InvalidOperationException("Benchmark 正在執行，請先取消或等待完成。");
-        if (owner.IsListening || owner.IsStopping || owner.IsAnswering) throw new InvalidOperationException("請先停止聆聽與回答，再執行 Benchmark。");
+        if (owner.IsListening || owner.IsStopping || owner.IsAnswering || owner.IsTestingSpeech) throw new InvalidOperationException("請先停止聆聽、聽寫測試與回答，再執行 Benchmark。");
         Busy = true; cancellation = new(); idle = new(TaskCreationOptions.RunContinuationsAsynchronously); Changed?.Invoke();
     }
     private void End() { cancellation?.Dispose(); cancellation = null; Busy = false; idle.TrySetResult(); Changed?.Invoke(); }

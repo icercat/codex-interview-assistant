@@ -25,7 +25,11 @@ public static class UI
     {
         var combo = new ComboBox(); AutomationProperties.SetName(combo, name);
         foreach (var (label, value) in values) { var item = new ComboBoxItem { Content = label, Tag = value }; combo.Items.Add(item); if (EqualityComparer<T>.Default.Equals(value, selected)) combo.SelectedItem = item; }
-        combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem item && item.Tag is T value) change(value); }; return combo;
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is ComboBoxItem item) change((T)item.Tag!);
+        };
+        return combo;
     }
     public static CheckBox Toggle(bool value, Action<bool> change, string name)
     {

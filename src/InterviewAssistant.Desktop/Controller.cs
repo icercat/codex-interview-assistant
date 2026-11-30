@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Reflection;
 using InterviewAssistant.Desktop.Platform;
+using InterviewAssistant.Desktop.Dictation;
 namespace InterviewAssistant.Desktop;
 public sealed class Controller : IDisposable
 {
@@ -11,7 +12,7 @@ public sealed class Controller : IDisposable
     public SecretStore Secrets { get; }
     public SessionRecord Session { get; private set; } = new();
     public List<SessionRecord> History { get; private set; } = [];
-    public string Status { get; private set; } = "設定語音金鑰並確認播放裝置後，即可開始面試。";
+    public string Status { get; private set; } = "選好聽寫提供商並確認播放裝置後，即可開始面試。";
     public string CodexStatus { get; private set; } = "尚未檢查";
     public string ProtectionStatus { get; set; } = "正在初始化";
     public bool IsListening { get; private set; }
@@ -21,6 +22,9 @@ public sealed class Controller : IDisposable
     public string CurrentQuestion { get; private set; } = "";
     public string Answer { get; private set; } = "開始面試，或輸入一個問題以取得 Codex 回答建議。";
     public string SpeechDestination => Uri.TryCreate(Settings.ApiBaseUrl, UriKind.Absolute, out var uri) ? uri.Host : "尚未設定";
+    public SpeechResult? LastSpeechResult { get; private set; }
+    public bool IsTestingSpeech { get; private set; }
+    private readonly CancellationTokenSource shutdown = new();
     public event Action? Changed;
     public event Action? PreferencesChanged;
     private readonly AudioCapture capture = new();
@@ -46,6 +50,8 @@ public sealed class Controller : IDisposable
     public void Notify() { if (!disposed) Changed?.Invoke(); }
     public void SetStatus(string text) { Status = text; Notify(); }
     public void PreferencesUpdated() { saveTimer.Stop(); saveTimer.Start(); PreferencesChanged?.Invoke(); }
+    public Task<IReadOnlyList<CodexModelChoice>> ListCodexModelsAsync(string path, CancellationToken token) =>
+        codex.ListModelsAsync(path, token);
     public async Task CheckCodexAsync()
     {
         CodexStatus = "正在檢查…"; Notify();
@@ -61,28 +67,44 @@ public sealed class Controller : IDisposable
     public async Task TestSpeechAsync()
     {
         if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再測試語音連線。"); return; }
-        SetStatus($"正在測試語音服務（{SpeechDestination}）…");
+        if (IsTestingSpeech || IsListening || IsStopping || disposed) return;
+        var settings = Snapshot();
+        IsTestingSpeech = true;
+        SetStatus($"正在測試 {settings.SpeechProvider.Label()}…");
         try
         {
             var watch = Stopwatch.StartNew();
-            var text = await new GroqTranscriber(http).TranscribeAsync(ConnectionSample(), Settings, Secrets.Load(Settings.ApiBaseUrl), default);
-            SetStatus(string.IsNullOrWhiteSpace(text) ? "服務已回應，但未辨識到已知語音樣本，請檢查模型。" : $"語音測試完成（{watch.ElapsedMilliseconds} ms）：{text}");
+            settings.SpeechLanguage = "en";
+            using var speech = CreateSpeech(settings);
+            var result = await speech.TranscribeAsync(ConnectionSample(), shutdown.Token);
+            SetStatus($"{DescribeResult(result)}・{watch.ElapsedMilliseconds} ms・{(string.IsNullOrWhiteSpace(result.Text) ? "未辨識到測試語音" : result.Text)}");
         } catch (Exception e) { SetStatus(e.Message); }
+        finally { IsTestingSpeech = false; Notify(); }
     }
+    private AppSettings Snapshot() => System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(Settings))!;
+    private SpeechRoute CreateSpeech(AppSettings settings)
+    {
+        var key = settings.SpeechProvider == SpeechProvider.Groq || settings.SpeechFallback == SpeechProvider.Groq
+            ? Secrets.Load(settings.ApiBaseUrl) : "";
+        return SpeechFactory.Create(settings, Benchmarks.ModelRoot, http, key);
+    }
+
+    private static string DescribeResult(SpeechResult result) => result.PrimaryError is { } error
+        ? $"已使用後援 {result.Provider.Label()}（{error}）" : $"轉錄提供商：{result.Provider.Label()}";
     public Task StartListeningAsync(bool meterOnly = false)
     {
         if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再開始聆聽。"); return Task.CompletedTask; }
-        if (IsListening || IsStopping || disposed) return Task.CompletedTask;
+        if (IsListening || IsStopping || IsTestingSpeech || disposed) return Task.CompletedTask;
         ListeningSession? run = null;
         try
         {
-            var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(Settings))!;
-            var key = meterOnly ? "" : Secrets.Load(settings.ApiBaseUrl);
-            if (!meterOnly && string.IsNullOrEmpty(key)) { SetStatus("請先在『聽寫』儲存語音 API 金鑰；可到『音訊』先測試音量。"); return Task.CompletedTask; }
+            var settings = Snapshot();
+            var speech = meterOnly ? null : CreateSpeech(settings);
             run = runs.Start(settings.ChunkSeconds); var localRun = run;
             var session = Session; var baselineSeconds = session.AudioSeconds; var lastMeter = Stopwatch.StartNew();
             IsListening = true;
-            if (!meterOnly) run.Worker = ConsumeAudioAsync(run, settings, key);
+            LastSpeechResult = null;
+            if (speech != null) run.Worker = ConsumeAudioAsync(run, speech);
             capture.Start(settings.UseMicrophone, settings.AudioDeviceId, samples =>
             {
                 if (!runs.IsCurrent(localRun)) return;
@@ -95,21 +117,26 @@ public sealed class Controller : IDisposable
                 lock (localRun.Gate)
                     foreach (var chunk in localRun.Segmenter.Push(samples))
                         if (!localRun.Queue.Writer.TryWrite(chunk))
-                            _ = Application.Current.Dispatcher.InvokeAsync(() => { if (runs.IsCurrent(localRun)) { ClearPending(); SetStatus("轉錄佇列已滿，已暫停聆聽。請檢查網路後重啟。"); } });
+                            _ = Application.Current.Dispatcher.InvokeAsync(() => { if (runs.IsCurrent(localRun)) { ClearPending(); SetStatus("轉錄佇列已滿，已暫停聆聽。請檢查網路或改用更快的模型。"); } });
             }, error => _ = Application.Current.Dispatcher.InvokeAsync(() => { if (runs.IsCurrent(localRun)) { ClearPending(); SetStatus(error + "，請重新選擇音訊裝置。"); } }));
-            SetStatus(meterOnly ? "音量測試中・播放 Meet／Teams 的聲音，確認音量條有反應。此模式不傳送音訊。" : $"正在聆聽・音訊傳送至 {new Uri(settings.ApiBaseUrl).Host}。會議喇叭須與擷取裝置相同。");
+            SetStatus(meterOnly ? "音量測試中・播放 Meet／Teams 的聲音，確認音量條有反應。此模式不傳送音訊。" : $"正在聆聽・{settings.SpeechProvider.Label()}{(settings.SpeechProvider == SpeechProvider.Groq ? $"（{SpeechDestination}）" : "")}。會議喇叭須與擷取裝置相同。");
         } catch (Exception e) { if (run == null || runs.IsCurrent(run)) ClearPending(); SetStatus("無法開始擷取：" + e.Message); }
         return Task.CompletedTask;
     }
-    private async Task ConsumeAudioAsync(ListeningSession run, AppSettings settings, string key)
+    private async Task ConsumeAudioAsync(ListeningSession run, SpeechRoute speech)
     {
+        using var ownedSpeech = speech;
+        using var cancel = run.Token.Register(speech.Dispose);
         try
         {
             await foreach (var chunk in run.Queue.Reader.ReadAllAsync(run.Token))
             {
-                var result = await new GroqTranscriber(http).TranscribeAsync(WavEncoder.Encode(chunk), settings, key, run.Token);
-                if (string.IsNullOrWhiteSpace(result)) continue;
-                await Application.Current.Dispatcher.InvokeAsync(() => ApplyTranscriptAsync(result, run)).Task.Unwrap();
+                var result = await speech.TranscribeAsync(WavEncoder.Encode(chunk), run.Token);
+                if (!runs.IsCurrent(run)) return;
+                if (LastSpeechResult?.Provider != result.Provider || result.PrimaryError != null)
+                    SetStatus(DescribeResult(result));
+                LastSpeechResult = result;
+                if (!string.IsNullOrWhiteSpace(result.Text)) await ApplyTranscriptAsync(result.Text, run);
             }
         }
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested) { }
@@ -181,5 +208,5 @@ public sealed class Controller : IDisposable
         if (IsAnswering || IsListening || IsStopping) { SetStatus("請先停止回答與聆聽，再建立新面試。"); return; }
         await SaveSessionAsync(); Session = new() { Company = Settings.Company, Position = Settings.Position }; CurrentQuestion = ""; Answer = "新面試已就緒。"; Notify();
     }
-    public void Dispose() { disposed = true; Benchmarks.Dispose(); saveTimer.Stop(); ClearPending(); StopAnswer(); http.Dispose(); }
+    public void Dispose() { disposed = true; shutdown.Cancel(); Benchmarks.Dispose(); saveTimer.Stop(); ClearPending(); StopAnswer(); http.Dispose(); shutdown.Dispose(); }
 }
