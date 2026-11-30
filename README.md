@@ -13,6 +13,22 @@ Windows 桌面面試助手：Groq 將系統音訊轉成文字，Codex 根據履�
 - Windows 擷取排除、整個程式視窗快速收起／恢復。
 - TXT／文字型 PDF／DOCX 履歷匯入，本機問答保存、查看、匯出與刪除。
 - 語音金鑰使用 Windows DPAPI 加密，並依 API 端點隔離。
+- Whisper Benchmark：內建 CPU／選用 Vulkan GPU，與 Groq 在同一音訊上比較；支援模型下載／匯入、負載情境與 CSV／JSON 結果。
+
+## Whisper Benchmark
+
+1. 開啟側欄「Benchmark」。預設 CPU 與 Groq 開啟、GPU 關閉；CPU 使用約四分之一邏輯執行緒（這台 Ryzen 9 為 6），可調整。
+2. 勾選 Tiny、Base、Small、Medium、Large V3 Turbo 或 Large V3，先在「準備模型」下載或匯入相應的 GGML `.bin`。來源為 whisper.cpp 官方 Hugging Face 倉庫，權重儲存在本機資料夾。量化模型可匯入，結果保留匯入檔名供區分。
+3. 使用內建英文語音，或選取五分鐘內的 WAV／MP3／M4A／FLAC（依 Windows 解碼器支援）。音訊正規化一次為 16 kHz 單聲道 PCM；所有測項使用相同 SHA256 音訊與語言提示。
+4. 要測面試負載，請自行先開啟 NVIDIA Broadcast、Meet／Teams，再選「Broadcast／會議負載」。程式記錄情境標籤與每項前後的 NVIDIA GPU 快照，不啟動或修改 Broadcast。快照不是整段 GPU 平均值，CPU 使用率未取樣。
+5. 選 1／3／5 次重複，按「開始 Benchmark」。雲端沿用「聽寫」的端點與金鑰，畫面列出請求數與目的地；未設定金鑰可關閉雲端測項先測本機。
+6. 檢查中位耗時、RTF、相對即時速度及逐字稿。點選結果查看每次計時、首次耗時、載入時間與實際後端；匯出 CSV／JSON 可保留比較。
+
+本機先暖機一次，再測所選次數；首次耗時另含背景程序啟動、載入與第一次推論。模型下載、音訊解碼不計入推論耗時。雲端沒有額外暖機，首筆與中位數包含網路上傳／處理／下載，失敗不重試，無法得知伺服器冷啟動狀態。
+
+測項依序執行；本機引擎放在獨立程序，Vulkan 必須實際啟用 GPU，失敗不會自動改用 CPU。裝置編號依 Vulkan 裝置清單核對。可取消測試／下載，已完成測項會保留；失敗或空逐字稿不參與最快排名。Benchmark 期間阻止開始聆聽與 Codex 回答，不會自動更改正式面試的轉錄引擎。
+
+最近 50 組測試儲存在 `%LOCALAPPDATA%\CodexInterviewAssistant\benchmark`，含逐字稿與硬體資訊；暫存音檔在每次結束後刪除。模型可重複使用，匯出不包含金鑰與來源音訊完整路徑。短語音的快慢不能代表長面試延遲或辨識品質，建議另用實際語言、片段長度與 Broadcast 負載重測。
 
 ## 開始使用
 

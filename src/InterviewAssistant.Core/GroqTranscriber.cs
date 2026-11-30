@@ -8,7 +8,8 @@ public sealed class GroqTranscriber
 {
     private readonly HttpClient client;
     private readonly TimeSpan timeout;
-    public GroqTranscriber(HttpClient client, TimeSpan? requestTimeout = null) { this.client = client; timeout = requestTimeout ?? TimeSpan.FromSeconds(30); }
+    private readonly int maxAttempts;
+    public GroqTranscriber(HttpClient client, TimeSpan? requestTimeout = null, int maxAttempts = 2) { this.client = client; timeout = requestTimeout ?? TimeSpan.FromSeconds(30); this.maxAttempts = Math.Clamp(maxAttempts, 1, 2); }
     public async Task<string> TranscribeAsync(byte[] wav, AppSettings settings, string key, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(timeout);
@@ -20,7 +21,7 @@ public sealed class GroqTranscriber
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(key)) throw new SpeechApiException("請先在『聽寫』儲存 Groq API 金鑰。");
         var url = EndpointPolicy.TranscriptionUrl(settings.ApiBaseUrl);
-        for (var attempt = 0; attempt < 2; attempt++)
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
@@ -35,7 +36,7 @@ public sealed class GroqTranscriber
             catch (HttpRequestException) { throw new SpeechApiException("語音服務連線失敗，請檢查網路與 API 網址後重試。"); }
             using (response)
             {
-                if ((response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500) && attempt == 0)
+                if ((response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500) && attempt + 1 < maxAttempts)
                 {
                     var delay = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(1);
                     await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 0, 3)), token); continue;

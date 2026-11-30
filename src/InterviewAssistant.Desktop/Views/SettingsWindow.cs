@@ -15,7 +15,7 @@ public sealed class SettingsWindow : Window
     private OverlayWindow? overlay;
     private ProgressBar? meter;
     private TextBlock? loginState, protectionState;
-    private readonly (string Name, string Glyph, string Keywords)[] routes = [("首頁", "\uE80F", "home 開始 面試"), ("一般", "\uE713", "置頂 啟動"), ("外觀", "\uE790", "字體 透明度 主題"), ("聽寫", "\uE720", "groq api 金鑰 模型 語言 轉錄"), ("音訊", "\uE767", "meet teams 瀏覽器 麥克風 喇叭 耳機 裝置 音量"), ("Codex", "\uE756", "登入 CLI 回答 長度"), ("面試背景", "\uE8A5", "履歷 公司 職位 職缺"), ("快捷鍵", "\uE765", "鍵盤 熱鍵"), ("歷史紀錄", "\uE81C", "匯出 刪除 問答"), ("隱私與資料", "\uE72E", "共享 隱藏 保護 儲存")];
+    private readonly (string Name, string Glyph, string Keywords)[] routes = [("首頁", "\uE80F", "home 開始 面試"), ("一般", "\uE713", "置頂 啟動"), ("外觀", "\uE790", "字體 透明度 主題"), ("聽寫", "\uE720", "groq api 金鑰 模型 語言 轉錄"), ("音訊", "\uE767", "meet teams 瀏覽器 麥克風 喇叭 耳機 裝置 音量"), ("Benchmark", "\uE9D9", "benchmark whisper CPU GPU Broadcast 效能 測試"), ("Codex", "\uE756", "登入 CLI 回答 長度"), ("面試背景", "\uE8A5", "履歷 公司 職位 職缺"), ("快捷鍵", "\uE765", "鍵盤 熱鍵"), ("歷史紀錄", "\uE81C", "匯出 刪除 問答"), ("隱私與資料", "\uE72E", "共享 隱藏 保護 儲存")];
     public SettingsWindow(Controller controller)
     {
         c = controller; Style = (Style)Application.Current.FindResource(typeof(Window)); Title = "設定 — Codex 面試助手"; Width = 1040; Height = 780; MinWidth = 920; MinHeight = 620; WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -80,6 +80,7 @@ public sealed class SettingsWindow : Window
             case "外觀": BuildAppearance(); break;
             case "聽寫": BuildSpeech(); break;
             case "音訊": BuildAudio(); break;
+            case "Benchmark": page.Children.Add(new BenchmarkPage(c)); break;
             case "Codex": BuildCodex(); break;
             case "面試背景": BuildProfile(); break;
             case "快捷鍵": BuildHotkeys(); break;

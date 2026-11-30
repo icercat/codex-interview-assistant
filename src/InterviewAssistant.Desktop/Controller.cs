@@ -6,6 +6,7 @@ namespace InterviewAssistant.Desktop;
 public sealed class Controller : IDisposable
 {
     public AppSettings Settings { get; private set; } = new();
+    public Benchmark.BenchmarkController Benchmarks { get; }
     public LocalStore Store { get; }
     public SecretStore Secrets { get; }
     public SessionRecord Session { get; private set; } = new();
@@ -32,7 +33,7 @@ public sealed class Controller : IDisposable
     private readonly System.Windows.Threading.DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     public Controller(string root)
     {
-        Store = new(root); Secrets = new(root);
+        Store = new(root); Secrets = new(root); Benchmarks = new(this);
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); try { await Store.SaveSettingsAsync(Settings); } catch (Exception e) { SetStatus("設定儲存失敗：" + e.Message); } };
     }
     public async Task InitializeAsync()
@@ -40,6 +41,7 @@ public sealed class Controller : IDisposable
         try { Settings = await Store.LoadSettingsAsync(); History = await Store.LoadSessionsAsync(); }
         catch (Exception e) { SetStatus("載入本機資料失敗：" + e.Message); }
         Session = new() { Company = Settings.Company, Position = Settings.Position };
+        await Benchmarks.InitializeAsync();
     }
     public void Notify() { if (!disposed) Changed?.Invoke(); }
     public void SetStatus(string text) { Status = text; Notify(); }
@@ -58,6 +60,7 @@ public sealed class Controller : IDisposable
     }
     public async Task TestSpeechAsync()
     {
+        if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再測試語音連線。"); return; }
         SetStatus($"正在測試語音服務（{SpeechDestination}）…");
         try
         {
@@ -68,6 +71,7 @@ public sealed class Controller : IDisposable
     }
     public Task StartListeningAsync(bool meterOnly = false)
     {
+        if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再開始聆聽。"); return Task.CompletedTask; }
         if (IsListening || IsStopping || disposed) return Task.CompletedTask;
         ListeningSession? run = null;
         try
@@ -141,6 +145,7 @@ public sealed class Controller : IDisposable
     public void ClearPending() { runs.Clear(); capture.Stop(); IsListening = IsStopping = false; AudioLevel = 0; pendingQuestion = ""; Notify(); }
     public async Task AskAsync(string question, string? imagePath = null)
     {
+        if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再產生回答。"); return; }
         question = question.Trim(); if (question.Length == 0 && imagePath == null) { SetStatus("請輸入或選取一個面試問題。"); return; }
         if (IsAnswering || disposed) { SetStatus("Codex 正在回答；請先停止，或等待完成後再送出。"); return; }
         if (question.Length == 0) question = "請分析這張面試題目截圖，提供解題思路與回答。";
@@ -176,5 +181,5 @@ public sealed class Controller : IDisposable
         if (IsAnswering || IsListening || IsStopping) { SetStatus("請先停止回答與聆聽，再建立新面試。"); return; }
         await SaveSessionAsync(); Session = new() { Company = Settings.Company, Position = Settings.Position }; CurrentQuestion = ""; Answer = "新面試已就緒。"; Notify();
     }
-    public void Dispose() { disposed = true; saveTimer.Stop(); ClearPending(); StopAnswer(); http.Dispose(); }
+    public void Dispose() { disposed = true; Benchmarks.Dispose(); saveTimer.Stop(); ClearPending(); StopAnswer(); http.Dispose(); }
 }

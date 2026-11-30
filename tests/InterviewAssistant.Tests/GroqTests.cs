@@ -7,6 +7,12 @@ using Xunit;
 namespace InterviewAssistant.Tests;
 public class GroqTests
 {
+    [Fact] public async Task BenchmarkNeverRetriesRateLimitedRequest()
+    {
+        var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)));
+        await Assert.ThrowsAsync<SpeechApiException>(() => new GroqTranscriber(new HttpClient(handler), maxAttempts: 1).TranscribeAsync([1], new(), "key", default));
+        Assert.Equal(1, handler.Calls);
+    }
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         public int Calls { get; private set; }
