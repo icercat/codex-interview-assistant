@@ -13,7 +13,7 @@ public sealed class OverlayWindow : Window
     private readonly Grid columns = new();
     private bool compact;
     private string lastTranscript = "", lastAnswer = "";
-    public string QuestionText => string.IsNullOrWhiteSpace(question.Text) ? (transcript.SelectedText.Length > 0 ? transcript.SelectedText : c.Session.Transcript.Split('\n').LastOrDefault() ?? "") : question.Text;
+    public string QuestionText => string.IsNullOrWhiteSpace(question.Text) ? (transcript.SelectedText.Length > 0 ? transcript.SelectedText : transcript.Text.Split('\n').LastOrDefault() ?? "") : question.Text;
     public OverlayWindow(Controller controller)
     {
         c = controller; Style = (Style)Application.Current.FindResource(typeof(Window)); Title = "Codex 面試助手"; Width = 1000; Height = 650; MinWidth = 650; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -29,7 +29,8 @@ public sealed class OverlayWindow : Window
         footer.Children.Add(buttons);
         var controls = UI.Actions(UI.Toggle(c.Settings.AutoAnswer, v => { c.Settings.AutoAnswer = v; c.PreferencesUpdated(); }, "自動回答"), UI.Text("自動回答", 13, true), meter); controls.Margin = new(0, 6, 0, 0); footer.Children.Add(controls);
         columns.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) }); columns.ColumnDefinitions.Add(new() { Width = new(14) }); columns.ColumnDefinitions.Add(new() { Width = new(1.35, GridUnitType.Star) });
-        transcript.IsReadOnly = answer.IsReadOnly = true; transcript.Height = answer.Height = double.NaN; transcript.VerticalContentAlignment = answer.VerticalContentAlignment = VerticalAlignment.Top;
+        answer.IsReadOnly = true; transcript.Height = answer.Height = double.NaN; transcript.VerticalContentAlignment = answer.VerticalContentAlignment = VerticalAlignment.Top;
+        transcript.TextChanged += (_, _) => { if (transcript.IsKeyboardFocusWithin) { lastTranscript = transcript.Text; c.Session.Transcript = transcript.Text; } };
         var left = TextPanel("即時逐字稿", transcript); columns.Children.Add(left); var right = TextPanel("回答建議", answer); Grid.SetColumn(right, 2); columns.Children.Add(right); root.Children.Add(columns);
         question.PreviewKeyDown += async (_, e) => { if (e.Key == System.Windows.Input.Key.Enter && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control) { e.Handled = true; await c.AskAsync(QuestionText); } };
         c.Changed += Refresh; SourceInitialized += (_, _) => ApplyPreferences(); Closed += (_, _) => { c.ClearPending(); c.StopAnswer(); c.Changed -= Refresh; }; Refresh();
@@ -38,7 +39,7 @@ public sealed class OverlayWindow : Window
     {
         var panel = new DockPanel(); var heading = UI.Text(label, 14); heading.FontWeight = FontWeights.SemiBold; heading.Margin = new(0, 0, 0, 10); DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading); panel.Children.Add(text); return panel;
     }
-    public void ApplyPreferences() { Topmost = c.Settings.AlwaysOnTop; Opacity = Math.Clamp(c.Settings.OverlayOpacity, .6, 1); FontSize = c.Settings.FontSize; _ = Platform.CaptureProtection.Apply(this, c.Settings.ExcludeFromCapture); }
+    public void ApplyPreferences() { Topmost = c.Settings.AlwaysOnTop; Opacity = Math.Clamp(c.Settings.OverlayOpacity, .6, 1); FontSize = c.Settings.FontSize; var result = Platform.CaptureProtection.Apply(this, c.Settings.ExcludeFromCapture); if (result.Contains("失敗") || result.Contains("不支援")) { c.ProtectionStatus = result; c.Notify(); } }
     private void Refresh()
     {
         title.Text = string.IsNullOrWhiteSpace(c.Settings.Company) ? "面試助手" : c.Settings.Company + " · " + c.Settings.Position;

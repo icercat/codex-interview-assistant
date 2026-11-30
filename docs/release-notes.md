@@ -1,0 +1,7 @@
+# v0.1.0 預覽版
+
+Windows x64 原生桌面版，包含 .NET 執行環境。下載 ZIP、解壓縮並執行 `CodexInterviewAssistant.exe`。
+
+包含 TypeWhisper 風格深色設定介面、Groq 語音轉錄、Codex 回答、履歷背景、問答歷史、截圖分析與共享擷取排除。
+
+需要本機已登入的 Codex CLI，以及自行設定 Groq API 金鑰。Meet／Teams 請選擇與會議相同的播放裝置，先測試音量及觀看端的共享結果。詳細測試範圍見 README 與 docs/VALIDATION.md。

@@ -8,8 +8,10 @@ artifacts/
 .env*
 settings.json
 sessions/
-secrets*
+**/secrets-*.bin
+**/secrets-*.bin.tmp
 *.wav
+!assets/connection-test.wav
 *.mp3
 *.png
 

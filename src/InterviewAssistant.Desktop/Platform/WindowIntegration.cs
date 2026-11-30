@@ -15,6 +15,61 @@ public static class CaptureProtection
         if (!SetWindowDisplayAffinity(handle, target) || !GetWindowDisplayAffinity(handle, out var actual) || actual != target) return "共享隱藏設定失敗（" + Marshal.GetLastWin32Error() + "）";
         return enabled ? "擷取排除已啟用・通話端待確認" : "共享隱藏已關閉";
     }
+    public static bool ApplyHandle(IntPtr handle, bool enabled)
+    {
+        var target = enabled ? 0x11u : 0u;
+        return (!enabled || OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) && SetWindowDisplayAffinity(handle, target) && GetWindowDisplayAffinity(handle, out var actual) && actual == target;
+    }
+    public static bool IsExcluded(IntPtr handle) => GetWindowDisplayAffinity(handle, out var value) && value == 0x11;
+}
+/// <summary>Protects same-process top-level windows, including WPF popups and native file dialogs.</summary>
+public sealed class ProcessCaptureGuard : IDisposable
+{
+    private delegate bool EnumCallback(IntPtr handle, IntPtr param);
+    private delegate void EventCallback(IntPtr hook, uint ev, IntPtr handle, int objectId, int childId, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumCallback callback, IntPtr param);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, EventCallback callback, uint processId, uint threadId, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    private readonly EventCallback callback;
+    private readonly Func<bool> enabled;
+    private readonly Action<string> failed;
+    private readonly IntPtr hook;
+    private readonly uint process = (uint)Environment.ProcessId;
+    private readonly HashSet<IntPtr> failures = [];
+    private readonly List<IntPtr> hidden = [];
+    public ProcessCaptureGuard(Func<bool> enabled, Action<string> failed)
+    {
+        this.enabled = enabled; this.failed = failed; callback = OnEvent;
+        hook = SetWinEventHook(0x8001, 0x8002, IntPtr.Zero, callback, process, 0, 0);
+    }
+    private List<IntPtr> Windows()
+    {
+        var handles = new List<IntPtr>(); EnumWindows((h, _) => { GetWindowThreadProcessId(h, out var owner); if (owner == process && IsWindowVisible(h)) handles.Add(h); return true; }, IntPtr.Zero); return handles;
+    }
+    private void OnEvent(IntPtr eventHook, uint ev, IntPtr handle, int objectId, int childId, uint thread, uint time)
+    {
+        if (objectId != 0 || childId != 0 || handle == IntPtr.Zero) return;
+        if (ev == 0x8001) { failures.Remove(handle); return; }
+        GetWindowThreadProcessId(handle, out var owner);
+        if (owner == process && IsWindowVisible(handle) && !CaptureProtection.ApplyHandle(handle, enabled()))
+        { failures.Add(handle); failed("部分視窗的擷取排除未能啟用，請先收起視窗並確認共享端。"); }
+    }
+    public string ApplyAll()
+    {
+        failures.Clear(); foreach (var handle in Windows()) if (!CaptureProtection.ApplyHandle(handle, enabled())) failures.Add(handle);
+        if (hook == IntPtr.Zero) return "附屬視窗監控未啟用，請先確認共享端";
+        return failures.Count > 0 ? "部分視窗擷取排除失敗・請確認共享端" : enabled() ? "全部程式視窗已設定擷取排除・通話端待確認" : "共享隱藏已關閉";
+    }
+    public void ToggleVisibility()
+    {
+        if (hidden.Count > 0) { foreach (var h in hidden) if (IsWindow(h)) ShowWindow(h, 5); hidden.Clear(); }
+        else { hidden.AddRange(Windows()); foreach (var h in hidden) ShowWindow(h, 0); }
+    }
+    public void Dispose() { if (hook != IntPtr.Zero) UnhookWinEvent(hook); }
 }
 public sealed class GlobalHotkeys : IDisposable
 {

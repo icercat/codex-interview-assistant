@@ -7,8 +7,15 @@ public sealed class SpeechApiException(string message) : Exception(message);
 public sealed class GroqTranscriber
 {
     private readonly HttpClient client;
-    public GroqTranscriber(HttpClient client) => this.client = client;
+    private readonly TimeSpan timeout;
+    public GroqTranscriber(HttpClient client, TimeSpan? requestTimeout = null) { this.client = client; timeout = requestTimeout ?? TimeSpan.FromSeconds(30); }
     public async Task<string> TranscribeAsync(byte[] wav, AppSettings settings, string key, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(timeout);
+        try { return await TranscribeCoreAsync(wav, settings, key, deadline.Token); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new SpeechApiException("語音服務回應逾時，請檢查網路後重試。"); }
+    }
+    private async Task<string> TranscribeCoreAsync(byte[] wav, AppSettings settings, string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(key)) throw new SpeechApiException("請先在『聽寫』儲存 Groq API 金鑰。");

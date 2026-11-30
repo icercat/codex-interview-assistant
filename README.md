@@ -1,0 +1,81 @@
+# Codex 面試助手
+
+Windows 桌面面試助手：Groq 將系統音訊轉成文字，Codex 根據履歷、職缺與問答脈絡提供回答建議。設定介面參考 TypeWhisper Windows 的深色側欄與分組設定列，以繁體中文呈現。
+
+## 第一版功能
+
+- 系統播放音訊／麥克風選擇、裝置清單與不傳送音訊的音量測試。
+- Groq `whisper-large-v3-turbo`／`whisper-large-v3` 分段轉錄，可修正逐字稿後提問。
+- 串接本機已登入的 Codex CLI；支援履歷背景、追問、精簡／完整回答與手動圖片輸入。
+- 可縮放與置頂的面試浮窗、全域快捷鍵、複製回答。
+- Windows 擷取排除、整個程式視窗快速收起／恢復。
+- TXT／文字型 PDF／DOCX 履歷匯入，本機問答保存、查看、匯出與刪除。
+- 語音金鑰使用 Windows DPAPI 加密，並依 API 端點隔離。
+
+## 開始使用
+
+1. 解壓縮 Windows x64 可攜版，執行 `CodexInterviewAssistant.exe`。完整可攜版內含 .NET 執行環境。
+2. 先安裝並登入 [Codex CLI](https://learn.chatgpt.com/docs/cli)。開發驗證版本為 **0.170.0**；執行 `codex login` 完成登入。
+3. 在「Codex」頁按「檢查 Codex」。若找不到 CLI，可填入 `codex.exe` 完整路徑。
+4. 在「聽寫」輸入自己的 [Groq API 金鑰](https://console.groq.com/keys)，按「儲存金鑰」，再按「測試連線」。測試會傳送一段已知的合成英文語音並顯示辨識文字與耗時。
+5. 在「面試背景」輸入公司、職位、履歷與職缺描述。
+6. 在「音訊」選擇系統播放音訊，以及與會議軟體喇叭相同的裝置；播放通話聲音並確認音量條有反應。
+7. 從首頁開啟面試助手，開始聆聽；輸入問題，或選取／修正逐字稿後按「提供建議」。`Ctrl + Enter` 也可送出。
+
+未設定 Groq 時仍可手動輸入問題與 Codex 對話。自動回答預設關閉，可按需要開啟。開始聆聽後變更模型、語言、金鑰或裝置，會在下一次聆聽時套用。
+
+## Meet 與 Teams，包括瀏覽器版
+
+本程式透過 Windows WASAPI loopback 讀取所選播放裝置的聲音，不依賴會議平台外掛或瀏覽器擴充功能。系統播放聲音會包含該裝置上的其他應用程式，建議暫停無關的音樂或影片。
+
+| 會議方式 | 裝置檢查 |
+| --- | --- |
+| Google Meet 網頁版 | Meet 喇叭與本程式擷取裝置相同；分頁未靜音。 |
+| Teams 網頁版 | 檢查網站聲音與 Teams 裝置設定，再確認本程式音量條。 |
+| Teams 桌面版 | Teams 的喇叭若指定另一組耳機，本程式也選相同端點。 |
+
+Chrome、Edge 等瀏覽器播放到該 Windows 裝置的聲音可走同一條擷取路徑。藍牙通話模式、虛擬音效裝置、裝置拔除或切換後，請暫停並重新選擇裝置。
+
+**實際測試範圍請看 [驗證紀錄](docs/VALIDATION.md)**。系統音訊測試不等於每個版本的 Meet／Teams 真實通話已驗證。
+
+## 共享畫面隱藏
+
+預設使用 Windows `WDA_EXCLUDEFROMCAPTURE`，需要 Windows 10 2004 或更新版本。對程式本身的視窗、浮窗、彈出選單與同程序原生檔案選擇視窗套用；設定頁顯示 API 成功或失敗狀態。
+
+這是作業系統提供的擷取排除功能，不能保證所有會議、錄影、遠端控制或外部拍攝方式均看不到。正式使用前，請從另一台裝置或其他參與者的觀看端確認結果。程式不繞過會議軟體或偵測機制。
+
+| 快捷鍵 | 動作 |
+| --- | --- |
+| Ctrl + Alt + H | 收起／恢復本程式的全部可見視窗 |
+| Ctrl + Alt + L | 開始／暫停聆聽 |
+| Ctrl + Alt + A | 送出浮窗問題／停止生成 |
+
+快捷鍵可整體停用；發生衝突時仍可使用畫面按鈕。
+
+## 資料與限制
+
+- 設定、加密金鑰與面試紀錄位於 `%LOCALAPPDATA%\CodexInterviewAssistant`，不會寫進原始碼目錄。
+- 聆聽時，音訊傳送至選定語音 API；預設為 Groq。音量測試不傳送音訊，預設不保留音檔。
+- 履歷、職缺、目前問題、最近問答與手動選擇的圖片會交給 Codex。程式不讀出或複製 Codex 憑證。
+- Groq 目前使用分段 REST 轉錄，並非逐字 WebSocket 串流；延遲受到停頓、片段長度、網路與服務狀態影響。Groq 服務用量由其帳戶計費／限額處理。
+- Codex 回答按完成的回答更新；第一版不提供逐字生成、說話者辨識、多音源混音或掃描 PDF OCR。
+- Codex 子程序關閉 shell、瀏覽器、電腦控制與自訂 MCP／使用者設定，採唯讀與暫存會話模式。面試內容經標準輸入送入。
+- 此版是未簽章的預覽版；沒有自動更新或安裝器。
+
+## 從原始碼建置
+
+需求：Windows x64、.NET **10 SDK**、Codex CLI。`global.json` 允許使用已安裝的 .NET 10 feature band。
+
+```powershell
+dotnet test tests/InterviewAssistant.Tests -c Release
+dotnet run --project src/InterviewAssistant.Desktop -c Release
+pwsh -File scripts/build.ps1
+```
+
+建置腳本產出 `artifacts/CodexInterviewAssistant-<version>-win-x64.zip`。GitHub Actions 在 Windows 執行測試與封裝；推送 `v*` 標籤會建立含可攜版的 Release。
+
+開發可用 `INTERVIEW_ASSISTANT_DATA_DIR` 指定獨立測試資料目錄。`--smoke` 執行裝置／加密／擷取旗標檢查；加上 `--codex` 測試真實文字問答，`--audio-probe` 執行 30 秒 loopback 音量探測，僅記錄樣本數及峰值，不保存或上傳錄音。
+
+## 授權
+
+原創程式碼使用 MIT，詳見 [LICENSE](LICENSE)。第三方套件與參考資料見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。設定介面為依視覺參考重新實作，未納入 TypeWhisper 程式碼或使用者截圖內容。
