@@ -1,4 +1,6 @@
-# v0.1.0 預覽版
+# v0.1.1 預覽版
+
+加入新的綠色編織對話／麥克風標誌，並整合 16–256px Windows 圖示至執行檔與視窗。
 
 Windows x64 原生桌面版，包含 .NET 執行環境。下載 ZIP、解壓縮並執行 `CodexInterviewAssistant.exe`。
 

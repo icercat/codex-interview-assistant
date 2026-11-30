@@ -1,5 +1,7 @@
 # Codex 面試助手
 
+<img src="assets/brand/logo-256.png" width="96" alt="Codex 面試助手標誌" />
+
 Windows 桌面面試助手：Groq 將系統音訊轉成文字，Codex 根據履歷、職缺與問答脈絡提供回答建議。設定介面參考 TypeWhisper Windows 的深色側欄與分組設定列，以繁體中文呈現。
 
 ## 第一版功能
