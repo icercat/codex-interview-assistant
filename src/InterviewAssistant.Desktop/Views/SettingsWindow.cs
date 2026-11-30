@@ -14,7 +14,8 @@ public sealed class SettingsWindow : Window
     private ProcessCaptureGuard? captureGuard;
     private OverlayWindow? overlay;
     private ProgressBar? meter;
-    private TextBlock? loginState, protectionState;
+    private TextBlock? loginState, protectionState, modelMemory;
+    private Button? unloadModel;
     private readonly (string Name, string Glyph, string Keywords)[] routes = [("首頁", "\uE80F", "home 開始 面試"), ("一般", "\uE713", "置頂 啟動"), ("外觀", "\uE790", "字體 透明度 主題"), ("聽寫", "\uE720", "groq api 金鑰 模型 語言 轉錄"), ("音訊", "\uE767", "meet teams 瀏覽器 麥克風 喇叭 耳機 裝置 音量"), ("Benchmark", "\uE9D9", "benchmark whisper CPU GPU Broadcast 效能 測試"), ("Codex", "\uE756", "登入 CLI 回答 長度"), ("面試背景", "\uE8A5", "履歷 公司 職位 職缺"), ("快捷鍵", "\uE765", "鍵盤 熱鍵"), ("歷史紀錄", "\uE81C", "匯出 刪除 問答"), ("隱私與資料", "\uE72E", "共享 隱藏 保護 儲存")];
     public SettingsWindow(Controller controller)
     {
@@ -72,15 +73,20 @@ public sealed class SettingsWindow : Window
         if (meter != null) meter.Value = c.AudioLevel;
         if (loginState != null) loginState.Text = c.CodexStatus;
         if (protectionState != null) protectionState.Text = c.ProtectionStatus;
+        if (modelMemory != null) modelMemory.Text = c.ModelMemoryStatus;
+        if (unloadModel != null) unloadModel.IsEnabled = c.CanUnloadIdleModel;
     }
     private void Change(Action action) { action(); c.PreferencesUpdated(); }
     private void BuildPage(string name)
     {
-        page.Children.Clear(); meter = null; loginState = protectionState = null; heading.Text = name;
+        page.Children.Clear(); meter = null; loginState = protectionState = modelMemory = null; unloadModel = null; heading.Text = name;
         switch (name)
         {
             case "首頁": BuildHome(); break;
-            case "一般": page.Children.Add(UI.Group("視窗與操作", UI.Row("面試視窗置頂", "開啟面試浮窗時保持在其他視窗上方。", UI.Toggle(c.Settings.AlwaysOnTop, v => Change(() => c.Settings.AlwaysOnTop = v), "面試視窗置頂")), UI.Row("開始面試", "設定面試背景後，開啟逐字稿與回答面板。", UI.Button("開啟面試助手", ShowOverlay, true)))); break;
+            case "一般":
+                page.Children.Add(UI.Group("視窗與操作", UI.Row("面試視窗置頂", "開啟面試浮窗時保持在其他視窗上方。", UI.Toggle(c.Settings.AlwaysOnTop, v => Change(() => c.Settings.AlwaysOnTop = v), "面試視窗置頂")), UI.Row("開始面試", "設定面試背景後，開啟逐字稿與回答面板。", UI.Button("開啟面試助手", ShowOverlay, true))));
+                page.Children.Add(UpdatePanel.Build(this, c));
+                break;
             case "外觀": BuildAppearance(); break;
             case "聽寫": BuildSpeech(); break;
             case "音訊": BuildAudio(); break;
@@ -139,6 +145,13 @@ public sealed class SettingsWindow : Window
         var settings = c.Settings;
         var models = Benchmark.WhisperModels.All;
         var state = UI.Text("", 13, true);
+        modelMemory = UI.Text(c.ModelMemoryStatus, 13, true);
+        unloadModel = UI.Button("立即卸載", c.UnloadIdleModel);
+        unloadModel.HorizontalAlignment = HorizontalAlignment.Left;
+        unloadModel.Margin = new Thickness(0, 8, 0, 0);
+        var memoryControls = new StackPanel();
+        memoryControls.Children.Add(modelMemory);
+        memoryControls.Children.Add(unloadModel);
         int refreshVersion = 0;
         async Task RefreshModelAsync()
         {
@@ -162,13 +175,14 @@ public sealed class SettingsWindow : Window
             UI.Row("本機模型", "CPU 與 Vulkan 共用權重，可使用在 Benchmark 準備好的模型。",
                 UI.Choice(models.Select(m => ($"{m.Name}（約 {m.ApproximateBytes / 1e6:0} MB）", m.Id)), settings.LocalSpeechModel,
                     v => { Change(() => settings.LocalSpeechModel = v); _ = RefreshModelAsync(); }, "本機模型")),
-            UI.Row("模型狀態", "", state),
+            UI.Row("模型檔案", "", state),
+            UI.Row("模型記憶體狀態", "閒置模式會顯示卸載倒數，也可以立即卸載。", memoryControls),
             UI.Actions(UI.AsyncButton("下載模型", () => PrepareAsync(null), c), UI.AsyncButton("匯入 GGML", async () =>
             {
                 var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Whisper GGML 模型|*.bin" };
                 if (dialog.ShowDialog(this) == true) await PrepareAsync(dialog.FileName);
             }, c), UI.Button("取消下載／匯入", () => { if (c.Benchmarks.Busy) c.Benchmarks.Cancel(); })),
-            UI.Row("模型保留時間", "從上一段轉錄完成開始計時；整場模式會在停止聆聽後釋放。",
+            UI.Row("模型保留時間", "整場模式在暫停時保留模型，按浮窗的「結束會議」才釋放。本機聽寫設定於下場會議生效。",
                 UI.Choice(new[] { ("閒置 1 分鐘", 1), ("閒置 5 分鐘", 5), ("閒置 15 分鐘", 15), ("閒置 30 分鐘", 30), ("持續整場會議", 0) },
                     settings.LocalModelIdleMinutes, v => Change(() => settings.LocalModelIdleMinutes = v), "模型保留時間")),
             UI.Row("推論執行緒", "CPU 推論及 Vulkan 的 CPU 工作所使用的執行緒數量。",

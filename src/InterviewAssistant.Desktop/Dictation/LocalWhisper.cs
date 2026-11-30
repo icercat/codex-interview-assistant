@@ -18,7 +18,38 @@ public sealed class LocalWhisper(string modelPath, string modelId, SpeechProvide
     private Timer? timer;
     private long expiresAt;
     private bool disposed;
+    private bool loaded;
     internal int? WorkerId { get { lock (gate) return worker is { HasExited: false } process ? process.Id : null; } }
+    public string ModelMemoryStatus
+    {
+        get
+        {
+            lock (gate)
+            {
+                var state = worker is not { HasExited: false } ? "未載入" : !loaded ? "載入中…" :
+                    provider == SpeechProvider.CpuLocal ? "已載入 RAM" : "已載入 GPU（Vulkan）";
+                if (loaded && worker is { HasExited: false } && expiresAt != 0)
+                {
+                    var remaining = TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling((expiresAt - Environment.TickCount64) / 1000.0)));
+                    state += $" · {remaining:mm\\:ss} 後卸載";
+                }
+                return $"{provider.Label()} · {state}";
+            }
+        }
+    }
+
+    public bool CanUnloadIdleModel { get { lock (gate) return expiresAt != 0 && worker is { HasExited: false }; } }
+
+    public bool UnloadIdleModel()
+    {
+        lock (gate)
+        {
+            if (expiresAt == 0 || worker is not { HasExited: false }) return false;
+            timer?.Change(Timeout.Infinite, Timeout.Infinite);
+            StopWorker();
+            return true;
+        }
+    }
 
     public async Task<string> TranscribeAsync(byte[] wav, CancellationToken token)
     {
@@ -59,11 +90,15 @@ public sealed class LocalWhisper(string modelPath, string modelId, SpeechProvide
                 deadline.Token.ThrowIfCancellationRequested();
                 lock (gate)
                 {
-                    if (!disposed && ReferenceEquals(worker, process) && idleRetention is { } idle)
+                    if (!disposed && ReferenceEquals(worker, process))
                     {
-                        expiresAt = Environment.TickCount64 + (long)idle.TotalMilliseconds;
-                        timer ??= new Timer(_ => UnloadWhenIdle());
-                        timer.Change(idle, Timeout.InfiniteTimeSpan);
+                        loaded = true;
+                        if (idleRetention is { } idle)
+                        {
+                            expiresAt = Environment.TickCount64 + (long)idle.TotalMilliseconds;
+                            timer ??= new Timer(_ => UnloadWhenIdle());
+                            timer.Change(idle, Timeout.InfiniteTimeSpan);
+                        }
                     }
                 }
                 return response.Text ?? "";
@@ -110,6 +145,7 @@ public sealed class LocalWhisper(string modelPath, string modelId, SpeechProvide
     private void StopWorker()
     {
         expiresAt = 0;
+        loaded = false;
         if (worker is not { } process) return;
         worker = null;
         EndProcess(process);

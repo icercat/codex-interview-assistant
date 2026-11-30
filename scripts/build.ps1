@@ -1,4 +1,4 @@
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.0')
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.1')
 $ErrorActionPreference = 'Stop'
 $taskRepo = Split-Path $PSScriptRoot -Parent
 $taskOutput = Join-Path $taskRepo "artifacts/CodexInterviewAssistant-$Version-win-x64"

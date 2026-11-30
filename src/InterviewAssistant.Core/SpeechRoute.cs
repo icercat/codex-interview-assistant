@@ -14,6 +14,9 @@ public static class SpeechProviders
 
 public interface ISpeechTranscriber : IDisposable
 {
+    string? ModelMemoryStatus => null;
+    bool CanUnloadIdleModel => false;
+    bool UnloadIdleModel() => false;
     Task<string> TranscribeAsync(byte[] wav, CancellationToken token);
 }
 
@@ -22,6 +25,15 @@ public sealed record SpeechResult(string Text, SpeechProvider Provider, string? 
 public sealed class SpeechRoute(SpeechProvider primaryProvider, ISpeechTranscriber primary,
     SpeechProvider? fallbackProvider = null, ISpeechTranscriber? fallback = null) : IDisposable
 {
+    public string ModelMemoryStatus => string.Join("  /  ",
+        new[] { primary.ModelMemoryStatus, fallback?.ModelMemoryStatus }.OfType<string>());
+    public bool CanUnloadIdleModel => primary.CanUnloadIdleModel || fallback?.CanUnloadIdleModel == true;
+    public bool UnloadIdleModel()
+    {
+        var first = primary.UnloadIdleModel();
+        var second = fallback?.UnloadIdleModel() == true;
+        return first || second;
+    }
     public async Task<SpeechResult> TranscribeAsync(byte[] wav, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

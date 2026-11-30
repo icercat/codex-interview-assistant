@@ -2,7 +2,13 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 namespace InterviewAssistant.Desktop.Platform;
 public sealed record AudioDevice(string Id, string Name) { public override string ToString() => Name; }
-public sealed class AudioCapture : IDisposable
+internal interface IAudioCapture
+{
+    void Start(bool microphone, string deviceId, Action<float[]> samples, Action<string> stopped);
+    void Stop();
+}
+
+public sealed class AudioCapture : IDisposable, IAudioCapture
 {
     private WasapiCapture? capture;
     private MMDevice? device;

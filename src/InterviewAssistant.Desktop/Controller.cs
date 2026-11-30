@@ -17,6 +17,8 @@ public sealed class Controller : IDisposable
     public string ProtectionStatus { get; set; } = "正在初始化";
     public bool IsListening { get; private set; }
     public bool IsStopping { get; private set; }
+    public bool IsMeetingActive { get; private set; }
+    public bool IsEndingMeeting { get; private set; }
     public bool IsAnswering { get; private set; }
     public double AudioLevel { get; private set; }
     public string CurrentQuestion { get; private set; } = "";
@@ -27,7 +29,13 @@ public sealed class Controller : IDisposable
     private readonly CancellationTokenSource shutdown = new();
     public event Action? Changed;
     public event Action? PreferencesChanged;
-    private readonly AudioCapture capture = new();
+    private readonly IAudioCapture capture;
+    private readonly Func<AppSettings, SpeechRoute>? speechFactory;
+    private SpeechRoute? meetingSpeech;
+    private SpeechRoute? activeSpeech;
+    private SpeechRoute? testSpeech;
+    private AppSettings? meetingSpeechSettings;
+    private bool meetingEnded;
     private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
     private readonly CodexService codex = new();
     private readonly ListeningSessions runs = new();
@@ -35,9 +43,39 @@ public sealed class Controller : IDisposable
     private string pendingQuestion = "";
     private bool disposed;
     private readonly System.Windows.Threading.DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
-    public Controller(string root)
+    private readonly System.Windows.Threading.DispatcherTimer modelTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    public string ModelMemoryStatus
     {
+        get
+        {
+            var status = (activeSpeech ?? meetingSpeech ?? testSpeech)?.ModelMemoryStatus;
+            if (!string.IsNullOrEmpty(status)) return status;
+            var providers = new SpeechProvider?[] { Settings.SpeechProvider, Settings.SpeechFallback };
+            return string.Join("  /  ", providers.Distinct().Where(p => p is SpeechProvider.CpuLocal or SpeechProvider.VulkanLocal)
+                .Select(p => $"{p!.Value.Label()} · 未載入"));
+        }
+    }
+    public bool CanUnloadIdleModel => (activeSpeech ?? meetingSpeech)?.CanUnloadIdleModel == true;
+    public void UnloadIdleModel()
+    {
+        if ((activeSpeech ?? meetingSpeech)?.UnloadIdleModel() == true)
+            SetStatus("已卸載閒置模型。下次轉錄會重新載入。");
+    }
+    public Controller(string root) : this(root, new AudioCapture()) { }
+    internal Controller(string root, IAudioCapture capture, Func<AppSettings, SpeechRoute>? speechFactory = null)
+    {
+        this.capture = capture;
+        this.speechFactory = speechFactory;
         Store = new(root); Secrets = new(root); Benchmarks = new(this);
+        string lastStatus = "";
+        modelTimer.Tick += (_, _) =>
+        {
+            var current = ModelMemoryStatus;
+            if (lastStatus == current) return;
+            lastStatus = current;
+            Notify();
+        };
+        modelTimer.Start();
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); try { await Store.SaveSettingsAsync(Settings); } catch (Exception e) { SetStatus("設定儲存失敗：" + e.Message); } };
     }
     public async Task InitializeAsync()
@@ -76,14 +114,16 @@ public sealed class Controller : IDisposable
             var watch = Stopwatch.StartNew();
             settings.SpeechLanguage = "en";
             using var speech = CreateSpeech(settings);
+            testSpeech = speech;
             var result = await speech.TranscribeAsync(ConnectionSample(), shutdown.Token);
             SetStatus($"{DescribeResult(result)}・{watch.ElapsedMilliseconds} ms・{(string.IsNullOrWhiteSpace(result.Text) ? "未辨識到測試語音" : result.Text)}");
         } catch (Exception e) { SetStatus(e.Message); }
-        finally { IsTestingSpeech = false; Notify(); }
+        finally { testSpeech = null; IsTestingSpeech = false; Notify(); }
     }
     private AppSettings Snapshot() => System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(Settings))!;
     private SpeechRoute CreateSpeech(AppSettings settings)
     {
+        if (speechFactory != null) return speechFactory(settings);
         var key = settings.SpeechProvider == SpeechProvider.Groq || settings.SpeechFallback == SpeechProvider.Groq
             ? Secrets.Load(settings.ApiBaseUrl) : "";
         return SpeechFactory.Create(settings, Benchmarks.ModelRoot, http, key);
@@ -94,17 +134,27 @@ public sealed class Controller : IDisposable
     public Task StartListeningAsync(bool meterOnly = false)
     {
         if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再開始聆聽。"); return Task.CompletedTask; }
-        if (IsListening || IsStopping || IsTestingSpeech || disposed) return Task.CompletedTask;
+        if (IsListening || IsStopping || IsEndingMeeting || IsTestingSpeech || disposed) return Task.CompletedTask;
         ListeningSession? run = null;
         try
         {
             var settings = Snapshot();
-            var speech = meterOnly ? null : CreateSpeech(settings);
+            var speechSettings = meetingSpeechSettings ?? settings;
+            var speech = meterOnly ? null : meetingSpeech ?? CreateSpeech(speechSettings);
+            var retain = speech != null &&
+                (speechSettings.SpeechProvider != SpeechProvider.Groq ||
+                    speechSettings.SpeechFallback is SpeechProvider.CpuLocal or SpeechProvider.VulkanLocal);
+            if (speech != null && meetingEnded) ResetSession();
             run = runs.Start(settings.ChunkSeconds); var localRun = run;
             var session = Session; var baselineSeconds = session.AudioSeconds; var lastMeter = Stopwatch.StartNew();
             IsListening = true;
             LastSpeechResult = null;
-            if (speech != null) run.Worker = ConsumeAudioAsync(run, speech);
+            if (speech != null)
+            {
+                activeSpeech = speech;
+                if (retain) { meetingSpeech = speech; meetingSpeechSettings = speechSettings; }
+                run.Worker = ConsumeAudioAsync(run, speech, retain);
+            }
             capture.Start(settings.UseMicrophone, settings.AudioDeviceId, samples =>
             {
                 if (!runs.IsCurrent(localRun)) return;
@@ -119,14 +169,15 @@ public sealed class Controller : IDisposable
                         if (!localRun.Queue.Writer.TryWrite(chunk))
                             _ = Application.Current.Dispatcher.InvokeAsync(() => { if (runs.IsCurrent(localRun)) { ClearPending(); SetStatus("轉錄佇列已滿，已暫停聆聽。請檢查網路或改用更快的模型。"); } });
             }, error => _ = Application.Current.Dispatcher.InvokeAsync(() => { if (runs.IsCurrent(localRun)) { ClearPending(); SetStatus(error + "，請重新選擇音訊裝置。"); } }));
-            SetStatus(meterOnly ? "音量測試中・播放 Meet／Teams 的聲音，確認音量條有反應。此模式不傳送音訊。" : $"正在聆聽・{settings.SpeechProvider.Label()}{(settings.SpeechProvider == SpeechProvider.Groq ? $"（{SpeechDestination}）" : "")}。會議喇叭須與擷取裝置相同。");
-        } catch (Exception e) { if (run == null || runs.IsCurrent(run)) ClearPending(); SetStatus("無法開始擷取：" + e.Message); }
+            if (!meterOnly) IsMeetingActive = true;
+            SetStatus(meterOnly ? "音量測試中・播放 Meet／Teams 的聲音，確認音量條有反應。此模式不傳送音訊。" : $"正在聆聽・{speechSettings.SpeechProvider.Label()}{(speechSettings.SpeechProvider == SpeechProvider.Groq ? $"（{new Uri(speechSettings.ApiBaseUrl).Host}）" : "")}。會議喇叭須與擷取裝置相同。");
+        } catch (Exception e) { if (run == null || runs.IsCurrent(run)) ClearPending(); if (!IsMeetingActive) ReleaseMeetingSpeech(); SetStatus("無法開始擷取：" + e.Message); }
         return Task.CompletedTask;
     }
-    private async Task ConsumeAudioAsync(ListeningSession run, SpeechRoute speech)
+    private async Task ConsumeAudioAsync(ListeningSession run, SpeechRoute speech, bool retainedByMeeting)
     {
-        using var ownedSpeech = speech;
-        using var cancel = run.Token.Register(speech.Dispose);
+        using var ownedSpeech = retainedByMeeting ? null : speech;
+        using var cancel = retainedByMeeting ? default : run.Token.Register(speech.Dispose);
         try
         {
             await foreach (var chunk in run.Queue.Reader.ReadAllAsync(run.Token))
@@ -142,6 +193,7 @@ public sealed class Controller : IDisposable
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested) { }
         catch (Exception e)
         { if (!disposed) await Application.Current.Dispatcher.InvokeAsync(() => { if (runs.IsCurrent(run)) { ClearPending(); SetStatus(e.Message); } }); }
+        finally { if (ReferenceEquals(activeSpeech, speech) && runs.IsCurrent(run)) activeSpeech = null; }
     }
     private async Task ApplyTranscriptAsync(string result, ListeningSession run)
     {
@@ -149,7 +201,7 @@ public sealed class Controller : IDisposable
         Session.Transcript = (Session.Transcript + (Session.Transcript.Length > 0 ? "\n" : "") + result);
         if (Session.Transcript.Length > 200000) { Session.Transcript = Session.Transcript[^200000..]; SetStatus("逐字稿已達顯示上限，保留最近內容。"); }
         Notify(); await SaveSessionAsync();
-        if (!runs.IsCurrent(run) || !Settings.AutoAnswer) return;
+        if (!runs.IsCurrent(run) || !Settings.AutoAnswer || IsEndingMeeting) return;
         if (IsAnswering)
         {
             pendingQuestion = (pendingQuestion + "\n" + result).Trim();
@@ -169,11 +221,48 @@ public sealed class Controller : IDisposable
         finally { if (runs.Finish(run)) { IsStopping = false; AudioLevel = 0; Notify(); } }
         await SaveSessionAsync();
     }
-    public void ClearPending() { runs.Clear(); capture.Stop(); IsListening = IsStopping = false; AudioLevel = 0; pendingQuestion = ""; Notify(); }
+    public async Task EndMeetingAsync()
+    {
+        if (!IsMeetingActive || IsEndingMeeting || IsStopping || disposed) return;
+        IsEndingMeeting = true;
+        Notify();
+        try
+        {
+            await StopListeningAsync();
+            await SaveSessionAsync();
+        }
+        finally
+        {
+            ReleaseMeetingSpeech();
+            StopAnswer();
+            IsMeetingActive = false;
+            IsEndingMeeting = false;
+            meetingEnded = true;
+            SetStatus("會議已結束。逐字稿仍可查看，已釋放本機模型。");
+        }
+    }
+
+    private void ReleaseMeetingSpeech()
+    {
+        meetingSpeech?.Dispose();
+        meetingSpeech = null;
+        meetingSpeechSettings = null;
+    }
+
+    private void ResetSession()
+    {
+        meetingEnded = false;
+        Session = new() { Company = Settings.Company, Position = Settings.Position };
+        CurrentQuestion = "";
+        Answer = "新面試已就緒。";
+    }
+
+    public void ClearPending() { runs.Clear(); activeSpeech = null; capture.Stop(); IsListening = IsStopping = false; AudioLevel = 0; pendingQuestion = ""; Notify(); }
     public async Task AskAsync(string question, string? imagePath = null)
     {
         if (Benchmarks.Busy) { SetStatus("請先取消或完成 Benchmark，再產生回答。"); return; }
         question = question.Trim(); if (question.Length == 0 && imagePath == null) { SetStatus("請輸入或選取一個面試問題。"); return; }
+        if (IsEndingMeeting) return;
         if (IsAnswering || disposed) { SetStatus("Codex 正在回答；請先停止，或等待完成後再送出。"); return; }
         if (question.Length == 0) question = "請分析這張面試題目截圖，提供解題思路與回答。";
         var sourceSession = Session;
@@ -199,14 +288,25 @@ public sealed class Controller : IDisposable
     }
     public async Task DeleteSessionAsync(SessionRecord session)
     {
-        if (ReferenceEquals(session, Session)) { ClearPending(); StopAnswer(); Session = new() { Company = Settings.Company, Position = Settings.Position }; CurrentQuestion = ""; Answer = "面試紀錄已刪除。"; }
+        if (ReferenceEquals(session, Session))
+        {
+            if (IsEndingMeeting) return;
+            ClearPending();
+            ReleaseMeetingSpeech();
+            StopAnswer();
+            IsMeetingActive = false;
+            ResetSession();
+            Answer = "面試紀錄已刪除。";
+        }
         await Store.DeleteSessionAsync(session.Id); await RefreshHistoryAsync();
     }
     public async Task RefreshHistoryAsync() { History = await Store.LoadSessionsAsync(); Notify(); }
     public async Task NewSessionAsync()
     {
-        if (IsAnswering || IsListening || IsStopping) { SetStatus("請先停止回答與聆聽，再建立新面試。"); return; }
-        await SaveSessionAsync(); Session = new() { Company = Settings.Company, Position = Settings.Position }; CurrentQuestion = ""; Answer = "新面試已就緒。"; Notify();
+        if (IsAnswering || IsListening || IsStopping || IsEndingMeeting) { SetStatus("請先停止回答與聆聽，再建立新面試。"); return; }
+        if (IsMeetingActive) await EndMeetingAsync();
+        else await SaveSessionAsync();
+        ResetSession(); Notify();
     }
-    public void Dispose() { disposed = true; shutdown.Cancel(); Benchmarks.Dispose(); saveTimer.Stop(); ClearPending(); StopAnswer(); http.Dispose(); shutdown.Dispose(); }
+    public void Dispose() { disposed = true; shutdown.Cancel(); Benchmarks.Dispose(); modelTimer.Stop(); saveTimer.Stop(); ClearPending(); ReleaseMeetingSpeech(); StopAnswer(); http.Dispose(); shutdown.Dispose(); }
 }
