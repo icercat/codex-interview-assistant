@@ -1,4 +1,4 @@
-param([string]$Version = '0.1.1')
+param([string]$Version = '0.1.2')
 $ErrorActionPreference = 'Stop'
 $taskRepo = Split-Path $PSScriptRoot -Parent
 $taskOutput = Join-Path $taskRepo "artifacts/CodexInterviewAssistant-$Version-win-x64"
@@ -13,6 +13,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $taskRepo 'licenses') -Destination $taskOutput -Recurse -Force
     New-Item -ItemType Directory -Force -Path (Join-Path $taskOutput 'docs') | Out-Null
     Copy-Item -LiteralPath docs/VALIDATION.md,docs/release-notes.md -Destination (Join-Path $taskOutput 'docs')
+    New-Item -ItemType Directory -Force -Path (Join-Path $taskOutput 'assets') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $taskRepo 'assets/brand') -Destination (Join-Path $taskOutput 'assets') -Recurse -Force
     Compress-Archive -Path "$taskOutput/*" -DestinationPath $taskArchive -Force
     Get-Item -LiteralPath $taskArchive
 } finally { Pop-Location }
