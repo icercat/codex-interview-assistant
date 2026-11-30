@@ -33,16 +33,16 @@ public sealed class DesktopBenchmarkRunner(string endpoint, string key, int gpuD
     {
         if (!WhisperModels.IsValid(target.ModelPath)) throw new InvalidOperationException("本機模型尚未準備，請先下載或匯入。");
         var folder = Path.GetDirectoryName(audio.PreparedPath)!; var stem = Guid.NewGuid().ToString("N"); var requestPath = Path.Combine(folder, stem + ".request.json"); var outputPath = Path.Combine(folder, stem + ".result.json");
-        await File.WriteAllTextAsync(requestPath, JsonSerializer.Serialize(new NativeBenchmarkRequest(target, audio.PreparedPath, audio.Language, repeats, gpuDevice)), token);
         try
         {
+            await File.WriteAllTextAsync(requestPath, JsonSerializer.Serialize(new NativeBenchmarkRequest(target, audio.PreparedPath, audio.Language, repeats, gpuDevice)), token);
             var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("無法定位本機測試程序。")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[] { "--benchmark-worker", requestPath, outputPath }) start.ArgumentList.Add(arg);
+            var timings = new BenchmarkProcessTimings();
             using var process = Process.Start(start) ?? throw new InvalidOperationException("本機測試程序無法啟動。");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(TimeSpan.FromMinutes(10));
             using var cancel = deadline.Token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } });
-            var processClock = Stopwatch.StartNew(); double startupMs = 0;
-            var output = DrainAsync(process.StandardOutput, deadline.Token, line => { if (line == "benchmark-worker-ready") startupMs = processClock.Elapsed.TotalMilliseconds; });
+            var output = DrainAsync(process.StandardOutput, deadline.Token, line => { if (line == "benchmark-worker-ready") timings.MarkReady(); if (line == "benchmark-first-complete") timings.MarkFirstComplete(); });
             var error = DrainAsync(process.StandardError, deadline.Token, _ => { });
             try { await process.WaitForExitAsync(deadline.Token); await Task.WhenAll(output, error); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("本機模型測試超過十分鐘，已終止背景程序。"); }
@@ -53,7 +53,8 @@ public sealed class DesktopBenchmarkRunner(string endpoint, string key, int gpuD
             }
             if (!File.Exists(outputPath)) throw new InvalidOperationException($"本機 {target.Backend} 程序未完成（代碼 {process.ExitCode}）。請檢查模型、驅動與執行環境。");
             var result = JsonSerializer.Deserialize<BenchmarkResult>(await File.ReadAllTextAsync(outputPath, token)) ?? throw new InvalidDataException("本機測試結果格式無效。");
-            result.FirstMs += startupMs;
+            if (result.Status == "成功" && timings.FirstMs <= 0) throw new InvalidOperationException("本機測試缺少首次推論完成計時。");
+            result.FirstMs = timings.FirstMs;
             if (process.ExitCode != 0 && result.Status != "失敗") throw new InvalidOperationException("本機測試程序異常結束。");
             return result;
         }

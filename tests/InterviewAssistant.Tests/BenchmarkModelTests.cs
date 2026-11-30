@@ -4,6 +4,26 @@ using Xunit;
 namespace InterviewAssistant.Tests;
 public class BenchmarkModelTests
 {
+    [Fact] public void ModelFamilyAndPrecisionComeFromVerifiedContent()
+    {
+        var tiny = WhisperArtifacts.All.Single(a => a.ModelId == "tiny" && a.Precision == "f16");
+        Assert.Null(WhisperArtifacts.Match(tiny.Bytes, tiny.Sha256, "large-v3"));
+        var quantized = WhisperArtifacts.All.Single(a => a.ModelId == "tiny" && a.Precision == "q5_1");
+        Assert.Equal("q5_1", WhisperArtifacts.Match(quantized.Bytes, quantized.Sha256, "tiny")!.Precision);
+        Assert.Null(WhisperArtifacts.Match(tiny.Bytes - 1, tiny.Sha256)); Assert.Null(WhisperArtifacts.Match(tiny.Bytes, new string('0', 64)));
+    }
+    [Fact] public async Task UnavailableBenchmarkFolderDoesNotPreventCoreStartup()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()); Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "benchmark"), "blocking file");
+        try { using var controller = new InterviewAssistant.Desktop.Controller(root); await controller.InitializeAsync(); Assert.Contains("無法", controller.Benchmarks.Status); }
+        finally { Directory.Delete(root, true); }
+    }
+    [Fact] public void TruncatedGgmlWithRealHeaderIsNotReady()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".bin");
+        try { using (var stream = File.Create(path)) { stream.SetLength(2_000_000); using var writer = new BinaryWriter(stream); foreach (var v in new[] { 0x67676d6c, 51865, 1500, 384, 6, 4, 448, 384, 6, 4, 80, 1 }) writer.Write(v); } Assert.False(WhisperModels.IsValid(path)); }
+        finally { File.Delete(path); }
+    }
     [Fact] public void InvalidWaveEncodingIsRejectedEvenWithCorrectRateAndSize()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".wav");

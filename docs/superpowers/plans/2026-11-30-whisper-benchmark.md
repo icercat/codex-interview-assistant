@@ -28,18 +28,18 @@
 - Data export contains no keys; cloud tests only after user initiates them.
 
 ### Task 1: Core benchmark behavior
-- [ ] Add failing tests for summary statistics, invalid/empty samples, ranking, same-audio runner, errors/cancellation and CSV escaping; observe RED.
-- [ ] Implement Benchmark models, runner interface, sequential orchestrator, summary/export; run GREEN.
+- [x] Add failing tests for summary statistics, invalid/empty samples, ranking, same-audio runner, errors/cancellation and CSV escaping; observe RED.
+- [x] Implement Benchmark models, runner interface, sequential orchestrator, summary/export; run GREEN.
 
 ### Task 2: Embedded local engine and preparation
-- [ ] Add Whisper.net/runtime packages, model catalogue/downloader, native worker with real timings, audio normalization and hardware discovery.
-- [ ] Add tests for model name/path validation and WAV limits; run RED then GREEN.
-- [ ] Download Tiny for development and run real CPU/GPU smoke; record backend and transcript, not simulated latency.
+- [x] Add Whisper.net/runtime packages, model catalogue/downloader, native worker with real timings, audio normalization and hardware discovery.
+- [x] Add tests for model name/path validation and WAV limits; run RED then GREEN.
+- [x] Download Tiny for development and run real CPU/GPU smoke; record backend and transcript, not simulated latency.
 
 ### Task 3: Desktop integration
-- [ ] Add Benchmark page/controller, target selection, model setup, progress/cancel, persisted history, CSV/JSON export and transcript details.
-- [ ] Verify UI composition, state persistence, no overlap with live transcription, process cleanup and normal app startup.
+- [x] Add Benchmark page/controller, target selection, model setup, progress/cancel, persisted history, CSV/JSON export and transcript details.
+- [x] Verify UI composition, state persistence, no overlap with live transcription, process cleanup and normal app startup.
 
 ### Task 4: Release
-- [ ] Add docs/licenses, independent code review; fix important findings with regression coverage.
-- [ ] Full tests, clean build and portable verification; publish v0.2.0 source/tag and confirm GitHub release build.
+- [x] Add docs/licenses, independent code review; fix important findings with regression coverage.
+- [x] Full tests, clean build and portable verification; publish v0.2.0 source/tag and confirm GitHub release build.

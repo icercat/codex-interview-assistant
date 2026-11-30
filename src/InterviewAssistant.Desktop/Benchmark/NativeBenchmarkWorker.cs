@@ -33,6 +33,7 @@ public static class NativeBenchmarkWorker
             var runtime = RuntimeOptions.LoadedLibrary?.ToString() ?? "unknown";
             if (!runtime.Equals(request.Target.Backend == "CPU" ? "Cpu" : "Vulkan", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("本機後端不符，已停止以避免錯誤比較。");
             var warmup = Stopwatch.StartNew(); await TranscribeAsync(processor, samples); warmup.Stop();
+            Console.WriteLine("benchmark-first-complete"); Console.Out.Flush();
             if (request.Target.Backend == "Vulkan" && !notes.Any(n => n.Contains("using Vulkan", StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("Vulkan 未實際啟用 GPU 後端，已拒絕此測項。");
             result = new() { Status = "成功", Backend = request.Target.Backend, Model = request.Target.Model, SetupMs = setup.Elapsed.TotalMilliseconds, FirstMs = setup.Elapsed.TotalMilliseconds + warmup.Elapsed.TotalMilliseconds, Threads = request.Target.Threads };
             for (var i = 0; i < request.Repeats; i++)

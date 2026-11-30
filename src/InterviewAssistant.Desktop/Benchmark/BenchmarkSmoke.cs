@@ -12,6 +12,7 @@ public static class BenchmarkSmoke
             await controller.InitializeAsync(); var b = controller.Benchmarks;
             await b.PrepareModelAsync("tiny", modelPath);
             var p = b.Preferences; p.Models = ["tiny"]; p.Cpu = p.Gpu = true; p.CloudTurbo = p.CloudLarge = false; p.Language = "en"; p.Threads = 6; p.Repeats = 3;
+            controller.Settings.ApiBaseUrl = "invalid-cloud-configuration";
             var run = b.RunAsync();
             await controller.StartListeningAsync(true); var listeningBlocked = !controller.IsListening;
             await controller.AskAsync("This must not invoke Codex"); var answerBlocked = !controller.IsAnswering;
@@ -25,7 +26,17 @@ public static class BenchmarkSmoke
             using (var stream = File.Create(Path.ChangeExtension(outputPath, ".png"))) png.Save(stream);
             p.Gpu = false; p.Threads = 1; p.Repeats = 5;
             var cancelling = b.RunAsync(); await Task.Delay(250); b.Cancel(); await cancelling.WaitAsync(TimeSpan.FromSeconds(5));
-            await File.WriteAllTextAsync(outputPath, JsonSerializer.Serialize(new { listeningBlocked, answerBlocked, reloadedHistory = reloaded.Benchmarks.History.Count, allSucceeded = suite.Results.Count == 2 && suite.Results.All(r => r.Status == "成功"), cancelled = b.Current?.Cancelled, tempFiles = Directory.GetFiles(Path.Combine(root, "benchmark", "temp")).Length, suite }, new JsonSerializerOptions { WriteIndented = true }));
+            var cancelled = b.Current?.Cancelled;
+            var closingWindow = new Views.SettingsWindow(controller); var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); closingWindow.Closed += (_, _) => closed.TrySetResult();
+            p.Gpu = true; p.Threads = 6;
+            var firstCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void TrackFirst() { if (b.Partial.Any(r => r.Status == "成功")) firstCompleted.TrySetResult(); }
+            b.Changed += TrackFirst; var closingRun = b.RunAsync(); await firstCompleted.Task.WaitAsync(TimeSpan.FromSeconds(20)); await Task.Delay(100); closingWindow.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); await closingRun; b.Changed -= TrackFirst;
+            var closeWaitedForCleanup = !b.Busy && b.Current?.Cancelled == true;
+            var completedRowsPreservedOnClose = b.Current?.Results.Any(r => r.Status == "成功") == true;
+            var mismatchedImportRejected = false;
+            try { await b.PrepareModelAsync("large-v3", modelPath); } catch (InvalidDataException) { mismatchedImportRejected = true; }
+            await File.WriteAllTextAsync(outputPath, JsonSerializer.Serialize(new { listeningBlocked, answerBlocked, reloadedHistory = reloaded.Benchmarks.History.Count, allSucceeded = suite.Results.Count == 2 && suite.Results.All(r => r.Status == "成功"), cancelled, closeWaitedForCleanup, completedRowsPreservedOnClose, mismatchedImportRejected, tempFiles = Directory.GetFiles(Path.Combine(root, "benchmark", "temp")).Length, suite }, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception e) { await File.WriteAllTextAsync(outputPath, JsonSerializer.Serialize(new { error = e.ToString() })); }
     }

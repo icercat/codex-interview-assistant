@@ -42,7 +42,7 @@ public sealed class BenchmarkPage : StackPanel
             models.Children.Add(UI.Row(m.Name + $"（約 {m.ApproximateBytes / 1e6:0} MB）", "勾選後會測試所選本機後端；模型需先下載或匯入。", UI.Toggle(p.Models.Contains(m.Id), v => { if (v) { if (!p.Models.Contains(m.Id)) p.Models.Add(m.Id); } else p.Models.Remove(m.Id); }, "測試 " + m.Name)));
             models.Children.Add(label);
         }
-        models.Children.Add(UI.Row("準備模型", "從 whisper.cpp 官方 Hugging Face 來源下載 GGML，或匯入既有 .bin；權重不包含在安裝包。", UI.Choice(WhisperModels.All.Select(m => (m.Name, m.Id)), modelId, v => modelId = v, "準備的模型")));
+        models.Children.Add(UI.Row("準備模型", "官方來源下載／匯入清單內的 GGML f16、q5、q8。以完整大小及 SHA256 核對家族／精度；自訂權重暫不支援。", UI.Choice(WhisperModels.All.Select(m => (m.Name, m.Id)), modelId, v => modelId = v, "準備的模型")));
         models.Children.Add(UI.Actions(UI.AsyncButton("下載模型", () => b.PrepareModelAsync(modelId, null), c), UI.AsyncButton("匯入 GGML", ImportModelAsync, c)));
         options.Children.Add(UI.Group("本機模型", models)); Children.Add(options);
         start = UI.AsyncButton("開始 Benchmark", b.RunAsync, c, true); cancel = UI.Button("取消測試／下載", b.Cancel);

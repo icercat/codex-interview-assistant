@@ -39,7 +39,11 @@ public sealed class SettingsWindow : Window
         c.Changed += Refresh; c.PreferencesChanged += ApplyPreferences;
         SourceInitialized += (_, _) => { captureGuard = new(() => c.Settings.ExcludeFromCapture, error => { c.ProtectionStatus = error; c.Notify(); }); ApplyPreferences(); hotkeys = new(this, Hotkey); c.SetStatus(hotkeys.Register(c.Settings.HotkeysEnabled)); };
         Loaded += async (_, _) => { await c.CheckCodexAsync(); };
-        Closing += (_, _) => { overlay?.Close(); hotkeys?.Dispose(); captureGuard?.Dispose(); timer.Stop(); c.Changed -= Refresh; c.PreferencesChanged -= ApplyPreferences; };
+        Closing += async (_, e) =>
+        {
+            if (c.Benchmarks.Busy) { e.Cancel = true; await c.Benchmarks.CancelAndWaitAsync(); Close(); return; }
+            overlay?.Close(); hotkeys?.Dispose(); captureGuard?.Dispose(); timer.Stop(); c.Changed -= Refresh; c.PreferencesChanged -= ApplyPreferences;
+        };
         timer.Tick += (_, _) => Refresh(); timer.Start(); navigation.SelectedIndex = 0;
     }
     public void ShowOverlay()

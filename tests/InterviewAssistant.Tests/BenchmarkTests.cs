@@ -3,6 +3,22 @@ using Xunit;
 namespace InterviewAssistant.Tests;
 public class BenchmarkTests
 {
+    [Fact] public async Task IndependentHistoryWritersMergeTheirCompletedSuites()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        try
+        {
+            var a = new BenchmarkHistoryStore(root); var b = new BenchmarkHistoryStore(root);
+            await Task.WhenAll(a.SaveAsync(new() { AudioName = "A" }), b.SaveAsync(new() { AudioName = "B" }));
+            var saved = await a.LoadAsync(); Assert.Equal(2, saved.Count); Assert.Contains(saved, x => x.AudioName == "A"); Assert.Contains(saved, x => x.AudioName == "B");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+    [Fact] public void FirstLatencyIncludesWorkAfterReadyMarker()
+    {
+        var timing = new InterviewAssistant.Desktop.Benchmark.BenchmarkProcessTimings(); timing.MarkReady();
+        Thread.Sleep(40); timing.MarkFirstComplete(); Assert.True(timing.FirstMs >= 35);
+    }
     [Fact] public void StatisticsUseMedianAndCorrectRealtimeFactor()
     {
         var stats = BenchmarkStatistics.From([2000, 1000, 9000], 10);
