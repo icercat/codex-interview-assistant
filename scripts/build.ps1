@@ -10,6 +10,9 @@ try {
     dotnet publish src/InterviewAssistant.Desktop -c Release -r win-x64 --self-contained true -p:Version=$Version -o $taskOutput --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
     Copy-Item -LiteralPath README.md,LICENSE,THIRD-PARTY-NOTICES.md -Destination $taskOutput
+    Copy-Item -LiteralPath (Join-Path $taskRepo 'licenses') -Destination $taskOutput -Recurse -Force
+    New-Item -ItemType Directory -Force -Path (Join-Path $taskOutput 'docs') | Out-Null
+    Copy-Item -LiteralPath docs/VALIDATION.md,docs/release-notes.md -Destination (Join-Path $taskOutput 'docs')
     Compress-Archive -Path "$taskOutput/*" -DestinationPath $taskArchive -Force
     Get-Item -LiteralPath $taskArchive
 } finally { Pop-Location }
