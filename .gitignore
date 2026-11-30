@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+.vs/
+artifacts/
+*.user
+*.log
+.superpowers/
+.env*
+settings.json
+sessions/
+secrets*
+*.wav
+*.mp3
+*.png
+
