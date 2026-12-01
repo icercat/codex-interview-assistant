@@ -35,7 +35,7 @@ Windows 桌面面試助手。系統音訊可由本機 Whisper 或 Groq 轉成文
 ## 開始使用
 
 1. 完整解壓縮 Windows x64 可攜版，執行外層的 `CodexInterviewAssistant.exe`。DLL 與 .NET 執行環境放在同層的 `app` 資料夾，請一起保留。
-2. 先安裝並登入 [Codex CLI](https://learn.chatgpt.com/docs/cli)。開發驗證版本為 **0.170.0**；執行 `codex login` 完成登入。
+2. 先安裝並登入 [Codex CLI](https://learn.chatgpt.com/docs/cli)。記憶功能以 **0.172.0** 驗證；執行 `codex login` 完成登入。
 3. 在「Codex」查看實際執行位置，選擇模型或保留「CLI 預設」。若找不到 CLI，可以手動選擇 `codex.exe`。
 4. 在「聽寫」選擇提供商。本機提供商需要先下載或匯入模型，可沿用 Benchmark 的權重。若主要或後援選用 Groq，請儲存自己的 [Groq API 金鑰](https://console.groq.com/keys)。按「測試聽寫」會以內建合成英文語音測試目前配置。
 5. 在「面試背景」輸入公司、職位、履歷與職缺描述。
@@ -47,6 +47,8 @@ Windows 桌面面試助手。系統音訊可由本機 Whisper 或 Groq 轉成文
 後援預設關閉；設定後，主要提供商發生錯誤會將同一片段交給後援，狀態列會顯示實際提供商。Groq 後援會上傳該片段。自動回答預設關閉。
 
 「設定 → 一般 → 軟體更新」可檢查並下載新版 ZIP。程式會核對 GitHub 公布的 SHA-256。將 ZIP 解壓到新資料夾後，執行新版本的啟動程式即可沿用本機設定。
+
+在「設定 → Codex」可開啟「使用 Codex 記憶」，預設關閉。開啟後，Codex CLI 會將該機器已有的本機記憶摘要帶進回答；本次面試不會寫回 Codex 記憶。Codex 尚未建立摘要時，回答仍使用面試背景和本場問答。[Codex 本機記憶](https://learn.chatgpt.com/docs/customization/memories?surface=cli)和 ChatGPT 網頁版的個人記憶分開。
 
 ## Meet 與 Teams，包括瀏覽器版
 

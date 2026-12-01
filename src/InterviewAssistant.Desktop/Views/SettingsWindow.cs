@@ -269,6 +269,8 @@ public sealed class SettingsWindow : Window
             UI.Row("CLI 路徑", "留空會自動尋找本機 Codex。", path),
             UI.Row("實際執行位置", "可選取並複製完整路徑。", resolved),
             UI.Row("Codex 模型", "選定後會用於下一個問題。", modelOptions), modelStatus,
+            UI.Row("使用 Codex 記憶", "開啟後，本機 Codex 已有的記憶摘要會隨提問送出，供回答參考。本次問答不會寫入 Codex 記憶。",
+                UI.Toggle(c.Settings.UseCodexMemories, v => Change(() => c.Settings.UseCodexMemories = v), "使用 Codex 記憶")),
             UI.Row("登入狀態", "沿用本機 Codex 帳號。", loginState),
             UI.Actions(UI.Button("選擇 codex.exe", () =>
             {

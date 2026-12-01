@@ -11,6 +11,7 @@ public sealed class AppSettings
     public bool Concise { get; set; } = true;
     public string CodexPath { get; set; } = "";
     public string CodexModel { get; set; } = "";
+    public bool UseCodexMemories { get; set; }
     public SpeechProvider SpeechProvider { get; set; } = SpeechProvider.Groq;
     public SpeechProvider? SpeechFallback { get; set; }
     public string LocalSpeechModel { get; set; } = "base";
