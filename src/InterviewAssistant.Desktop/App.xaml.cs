@@ -18,6 +18,14 @@ public partial class App : Application
         await controller.InitializeAsync();
         if (e.Args.Contains("--smoke")) { ShutdownMode = ShutdownMode.OnExplicitShutdown; await SmokeCheck.RunAsync(controller, e.Args); Shutdown(); return; }
         var window = new Views.SettingsWindow(controller); MainWindow = window; window.Show();
+        if (PortableInstall.FindRoot(AppContext.BaseDirectory) is { } installRoot)
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(3000).ConfigureAwait(false);
+                try { PortableInstall.CleanupCompletedStages(installRoot); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            });
     }
     private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {

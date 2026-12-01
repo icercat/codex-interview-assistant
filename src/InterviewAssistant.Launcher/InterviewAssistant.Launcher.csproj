@@ -6,4 +6,7 @@
     <ApplicationIcon>../../assets/brand/app.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../InterviewAssistant.Core/PortableInstall.cs" Link="PortableInstall.cs" />
+  </ItemGroup>
 </Project>

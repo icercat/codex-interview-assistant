@@ -19,6 +19,9 @@ public sealed class Controller : IDisposable
     public bool IsStopping { get; private set; }
     public bool IsMeetingActive { get; private set; }
     public bool IsEndingMeeting { get; private set; }
+    public bool IsPreparingUpdate { get; private set; }
+    public bool CanInstallUpdate => !IsMeetingActive && !IsListening && !IsStopping && !IsEndingMeeting &&
+        !IsAnswering && !IsTestingSpeech && !Benchmarks.Busy;
     public bool IsAnswering { get; private set; }
     public double AudioLevel { get; private set; }
     public string CurrentQuestion { get; private set; } = "";
@@ -88,6 +91,23 @@ public sealed class Controller : IDisposable
     public void Notify() { if (!disposed) Changed?.Invoke(); }
     public void SetStatus(string text) { Status = text; Notify(); }
     public void PreferencesUpdated() { saveTimer.Stop(); saveTimer.Start(); PreferencesChanged?.Invoke(); }
+    internal bool TryBeginUpdate()
+    {
+        if (IsPreparingUpdate || !CanInstallUpdate) return false;
+        IsPreparingUpdate = true;
+        return true;
+    }
+
+    internal async Task SaveBeforeUpdateAsync()
+    {
+        if (!CanInstallUpdate) throw new InvalidOperationException("請先結束目前的會議或工作，再安裝更新。");
+        saveTimer.Stop();
+        await Store.SaveSettingsAsync(Settings);
+        await SaveSessionAsync();
+        if (!CanInstallUpdate) throw new InvalidOperationException("請先結束目前的會議或工作，再安裝更新。");
+    }
+
+    internal void FinishUpdatePreparation() => IsPreparingUpdate = false;
     public Task<IReadOnlyList<CodexModelChoice>> ListCodexModelsAsync(string path, CancellationToken token) =>
         codex.ListModelsAsync(path, token);
     public async Task CheckCodexAsync()
